@@ -1,0 +1,147 @@
+using System.Collections.Concurrent;
+using System.Reflection;
+using TypeD.Models.Data;
+using TypeD.Models.Data.Hooks;
+using TypeD.Models.Interfaces;
+using TypeD.ViewModel;
+using TypeDCore.Models.Data.Hooks;
+using TypeDTK.View.Viewer;
+using TypeOEngine.Typedeaf.Core;
+using TypeOEngine.Typedeaf.Core.Engine;
+using TypeOEngine.Typedeaf.Core.Engine.Graphics.Interfaces;
+using TypeOEngine.Typedeaf.Core.Entities;
+using TypeOEngine.Typedeaf.Core.Entities.Drawables;
+using TypeOTKTest.TypeTest;
+
+namespace TypeDTKTest;
+
+public class ViewerRemovalTests
+{
+    [Theory]
+    [InlineData("entity", false)]
+    [InlineData("entity", true)]
+    [InlineData("scene", false)]
+    [InlineData("scene", true)]
+    [InlineData("stack", false)]
+    [InlineData("stack", true)]
+    public void RemovingNodesUpdatesViewer(string rootKind, bool inherited)
+    {
+        _ = TypeDTKTestExtension.Initializer;
+        var projectConstructor = typeof(Project).GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic).Single();
+        var dto = System.Text.Json.JsonSerializer.Deserialize("{\"ProjectName\":\"ViewerTest\"}", projectConstructor.GetParameters()[1].ParameterType);
+        var project = (Project)projectConstructor.Invoke(new[] { Path.GetTempPath(), dto });
+        var tkViewer = new TKViewer { Project = project };
+        tkViewer.Init();
+        var viewer = Utility.GetProperty<object>(tkViewer, "Viewer");
+        var editorGame = Utility.GetProperty<Game>(viewer, "Game");
+        var runtime = Utility.CreateTypeO(update: _ => { });
+        runtime.Context.Game.RunSynchronously = false;
+        runtime.Start();
+        try
+        {
+            var scene = runtime.Context.Game.Scenes.SetScene<TestScene>();
+            typeof(Game).GetProperty(nameof(Game.Scenes)).SetValue(editorGame, runtime.Context.Game.Scenes);
+            Utility.SetProperty(viewer, "EditorTypeO", runtime);
+
+            var sceneRoot = rootKind == "scene";
+            var rootId = sceneRoot ? scene.ID : scene.ID + "-" + rootKind;
+            var rootType = sceneRoot ? typeof(Scene) : rootKind == "entity" ? typeof(Entity) : typeof(DrawStack);
+            var root = MakeComponent(rootType, rootId);
+            var parent = rootKind == "entity" ? scene.Entities.Create<Entity>(rootId) : null;
+            var stack = rootKind == "stack" ? scene.CreateDrawStack(rootId, rootId) : null;
+            var child = MakeComponent(typeof(Entity), "child", root);
+            var nested = MakeComponent(typeof(TestDrawable), "nested", child);
+            nested.BaseInheritedComponent = MakeComponent(typeof(Drawable), "");
+            var childObject = parent == null
+                ? scene.Entities.Create<Entity>(child.ID, drawStack: stack)
+                : parent.Entities.Create<Entity>(child.ID);
+            var nestedObject = childObject.Drawables.Create<TestDrawable>(nested.ID);
+            var hooks = ViewModelBase.ResourceModel.Get<IHookModel>();
+            var removed = new List<Component>();
+            Action<TypeOObjectRemovedFromViewHook> onRemoved = hook => removed.Add(hook.Component);
+            hooks.AddHook(onRemoved);
+            try
+            {
+                if (inherited)
+                {
+                    child.Removed = true;
+                    hooks.Shoot(new ComponentRemovedStateChangedHook { Parent = root, Child = child });
+                }
+                else
+                {
+                    root.Children.Remove(child);
+                    hooks.Shoot(new ComponentRemovedHook { Parent = root, Child = child });
+                    typeof(Component).GetProperty(nameof(Component.ParentComponent)).SetValue(child, null);
+                }
+
+                Drain(viewer);
+
+                Assert.DoesNotContain(childObject, runtime.Context.ListAllTypeOObjects());
+                Assert.DoesNotContain(nestedObject, runtime.Context.ListAllTypeOObjects());
+                Assert.Equal(new[] { nested, child }, removed);
+
+                if (inherited)
+                {
+                    child.Removed = false;
+                    hooks.Shoot(new ComponentRemovedStateChangedHook { Parent = root, Child = child });
+                }
+                else
+                {
+                    typeof(Component).GetProperty(nameof(Component.ParentComponent)).SetValue(child, root);
+                    root.Children.Add(child);
+                    hooks.Shoot(new ComponentAddedHook { Parent = root, Child = child });
+                }
+                Drain(viewer);
+                var prefix = sceneRoot ? scene.ID : scene.ID + "/" + rootId;
+                Assert.NotNull(runtime.Context.GetTypeOObjectByID<Entity>(prefix + "/child"));
+                Assert.NotNull(runtime.Context.GetTypeOObjectByID<TestDrawable>(prefix + "/child/nested"));
+            }
+
+            finally
+            {
+                hooks.RemoveHook(onRemoved);
+            }
+        }
+        finally
+        {
+            foreach (var removeHook in Utility.GetProperty<List<Action>>(viewer, "RemoveHooks"))
+                removeHook();
+            runtime.Context.Game.Exit();
+        }
+    }
+
+    private static Component MakeComponent(Type type, string id, Component parent = null)
+    {
+        var component = new Component { Namespace = type.Namespace, ClassName = type.Name };
+        component.Properties.Add(new Property { Name = "ID", Value = id });
+        if (parent != null)
+        {
+            typeof(Component).GetProperty(nameof(Component.ParentComponent)).SetValue(component, parent);
+            parent.Children.Add(component);
+        }
+        return component;
+    }
+
+    private static void Drain(object viewer)
+    {
+        var queue = Utility.GetProperty<ConcurrentQueue<Action>>(viewer, "PendingHookOperations");
+        while (queue.TryDequeue(out var operation))
+            operation();
+    }
+
+    public class TestScene : Scene
+    {
+        public override void Update(double dt) { }
+        public override void Draw() { }
+        public override void OnEnter(Scene from) { }
+        public override void OnExit(Scene to) { }
+        protected override void Cleanup() { }
+    }
+}
+
+public class TestDrawable : Drawable
+{
+    protected override void Initialize() { }
+    protected override void Cleanup() { }
+    public override void Draw(ICanvas canvas) { }
+}

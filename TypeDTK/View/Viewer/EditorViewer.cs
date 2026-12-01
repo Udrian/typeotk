@@ -58,9 +58,7 @@ namespace TypeDTK.View.Viewer
 
             AddDeferredHook<PropertyChangedHook>((hook) =>
             {
-                var id = $"{hook.Component.FullParentPath}{hook.Component.ID}";
-                if (!id.StartsWith(Game.Scenes.CurrentScene.ID))
-                    id = $"{Game.Scenes.CurrentScene.ID}/{id}";
+                var id = GetViewPath(hook.Component.FullParentPath + hook.Component.ID);
                 TypeOObject obj = EditorTypeO.Context.GetTypeOObjectByID<TypeOObject>(id);
                 if (obj == null) // The view may have been cleared or reloaded before this deferred change runs
                     return;
@@ -100,30 +98,15 @@ namespace TypeDTK.View.Viewer
             });
             AddDeferredHook<ComponentRemovedStateChangedHook>((hook) =>
             {
-                var parentObj = EditorTypeO.Context.GetTypeOObjectByID<TypeOObject>(hook.Parent.FullParentPath + hook.Parent.ID);
                 if (hook.Child.Removed)
                 {
                     RemoveComponentObjects(project, hook.Child);
                 }
-                else if (parentObj is Entity parentEntity)
+                else
                 {
-                    var typeInfo = ResolveType(project, hook.Child.FullName);
-                    if (typeInfo == null) return;
-                    TypeOObject restored = null;
-                    if (hook.Child.IsBasedOn(typeof(Drawable)))
-                        restored = parentEntity.Drawables.Create(typeInfo, hook.Child.ID);
-                    else if (hook.Child.IsBasedOn(typeof(Entity)))
-                        restored = parentEntity.Entities.Create(typeInfo, hook.Child.ID);
-                    if (restored != null)
-                    {
-                        HookModel.Shoot(new TypeOObjectAddedToViewHook() { Context = EditorTypeO.Context, TypeOObject = restored, Component = hook.Child });
-                        foreach (var nested in hook.Child.Children.Flatten(c => c.Children))
-                        {
-                            var nestedObj = EditorTypeO.Context.GetTypeOObjectByID<TypeOObject>(nested.FullParentPath + nested.ID);
-                            if (nestedObj != null)
-                                HookModel.Shoot(new TypeOObjectAddedToViewHook() { Context = EditorTypeO.Context, TypeOObject = nestedObj, Component = nested });
-                        }
-                    }
+                    var parentObj = EditorTypeO.Context.GetTypeOObjectByID<TypeOObject>(GetViewPath(hook.Parent.FullParentPath + hook.Parent.ID));
+                    if (parentObj is Entity || parentObj is Scene || parentObj is DrawStack)
+                        AddComponentToView(project, hook.Child, hook.Parent);
                 }
             });
         }
@@ -162,9 +145,7 @@ namespace TypeDTK.View.Viewer
             var childComponents = component.Children.Flatten(c => c.Children).ToList();
             foreach (var childComponent in childComponents)
             {
-                var id = $"{childComponent.FullParentPath}{childComponent.ID}";
-                if(!id.StartsWith(Game.Scenes.CurrentScene.ID))
-                    id = $"{Game.Scenes.CurrentScene.ID}/{id}";
+                var id = GetViewPath(childComponent.FullParentPath + childComponent.ID);
 
                 var childTypeOObject = EditorTypeO.Context.GetTypeOObjectByID<TypeOObject>(id);
                 var createdLive = false;
@@ -230,9 +211,7 @@ namespace TypeDTK.View.Viewer
 
             if (parent != null)
             {
-                var id = $"{parent.FullParentPath}{parent.ID}";
-                if (!id.StartsWith(Game.Scenes.CurrentScene.ID))
-                    id = $"{Game.Scenes.CurrentScene.ID}/{id}";
+                var id = GetViewPath(parent.FullParentPath + parent.ID);
                 var parentObject = EditorTypeO.Context.GetTypeOObjectByID<TypeOObject>(id);
                 if (parentObject is DrawStack parentStack)
                 {
@@ -292,7 +271,7 @@ namespace TypeDTK.View.Viewer
                 HookModel.Shoot(new PropertyChangedHook() { Component = component, Property = property });
             foreach (var child in component.Children)
             {
-                var nested = EditorTypeO.Context.GetTypeOObjectByID<TypeOObject>(child.FullParentPath + child.ID);
+                var nested = EditorTypeO.Context.GetTypeOObjectByID<TypeOObject>(GetViewPath(child.FullParentPath + child.ID));
                 if (nested == null && !child.Removed)
                     nested = InternalAddComponent(project, child, component);
                 if (nested != null)
@@ -306,12 +285,20 @@ namespace TypeDTK.View.Viewer
             foreach (var child in component.Children.ToList())
                 RemoveComponentObjects(project, child, path + "/" + child.ID);
 
-            var obj = EditorTypeO.Context.GetTypeOObjectByID<TypeOObject>(path);
+            var obj = EditorTypeO.Context.GetTypeOObjectByID<TypeOObject>(GetViewPath(path));
             if (obj == null)
                 return;
 
             HookModel.Shoot(new TypeOObjectRemovedFromViewHook() { Context = EditorTypeO.Context, TypeOObject = obj, Component = component });
             InternalRemoveComponent(project, obj);
+        }
+
+        private string GetViewPath(string path)
+        {
+            var sceneId = Game.Scenes.CurrentScene.ID;
+            return path == sceneId || path.StartsWith(sceneId + "/", StringComparison.Ordinal)
+                ? path
+                : sceneId + "/" + path;
         }
 
         private void InternalRemoveComponent(Project project, TypeOObject obj)
@@ -385,9 +372,7 @@ namespace TypeDTK.View.Viewer
 
         private void ProcessContentLoad(ContentLoadRequestedHook request)
         {
-            var id = $"{request.Component.FullParentPath}{request.Component.ID}";
-            if (!id.StartsWith(Game.Scenes.CurrentScene.ID))
-                id = $"{Game.Scenes.CurrentScene.ID}/{id}";
+            var id = GetViewPath(request.Component.FullParentPath + request.Component.ID);
 
             var obj = EditorTypeO.Context.GetTypeOObjectByID<TypeOObject>(id);
             var property = obj?.GetType().GetProperty(request.Property.Name);
