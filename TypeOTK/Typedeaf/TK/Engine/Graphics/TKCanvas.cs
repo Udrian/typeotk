@@ -102,7 +102,7 @@ namespace TypeOEngine.Typedeaf.TK
             }
 
             /// <summary>
-            /// Temporarily ensures the currently bound framebuffer has a stencil attachment.
+            /// Ensures the currently bound framebuffer has stencil storage, attaching it temporarily when needed.
             /// </summary>
             /// <returns><see langword="true"/> if the framebuffer has stencil storage; otherwise, <see langword="false"/>.</returns>
             /// <remarks>Pair a successful call with <see cref="ReleaseStencilBuffer"/>.</remarks>
@@ -113,7 +113,14 @@ namespace TypeOEngine.Typedeaf.TK
 
                 GL.GetInteger(GetPName.FramebufferBinding, out var framebuffer);
                 if (framebuffer == 0)
-                    return false;
+                {
+                    GL.GetFramebufferAttachmentParameter(
+                        FramebufferTarget.Framebuffer,
+                        FramebufferAttachment.Stencil,
+                        FramebufferParameterName.FramebufferAttachmentObjectType,
+                        out var defaultStencilType);
+                    return defaultStencilType != (int)FramebufferAttachmentObjectType.None;
+                }
 
                 GL.GetFramebufferAttachmentParameter(
                     FramebufferTarget.Framebuffer,

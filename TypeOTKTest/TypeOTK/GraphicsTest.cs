@@ -127,6 +127,27 @@ public class GraphicsTest
     }
 
     [Fact]
+    public void Canvas_EnsureStencilBuffer_UsesDefaultFramebufferStencil()
+    {
+        Utility.DrawTest((context) =>
+        {
+            var canvas = (TKCanvas)context.Game.Scenes.Canvas;
+            GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
+            GL.GetFramebufferAttachmentParameter(
+                FramebufferTarget.Framebuffer,
+                FramebufferAttachment.Stencil,
+                FramebufferParameterName.FramebufferAttachmentStencilSize,
+                out var stencilBits);
+            Assert.True(stencilBits > 0);
+
+            Assert.True(canvas.EnsureStencilBuffer());
+            canvas.ReleaseStencilBuffer();
+            Assert.Equal(ErrorCode.NoError, GL.GetError());
+            context.Exit();
+        }).Start();
+    }
+
+    [Fact]
     public void Canvas_EnsureStencilBuffer_AddsAttachmentToFramebuffer()
     {
         Utility.DrawTest((context) =>
@@ -167,8 +188,12 @@ public class GraphicsTest
                     RenderbufferTarget.Renderbuffer,
                     depthRenderbuffer);
                 GL.Viewport(0, 0, 16, 16);
-                GL.GetInteger((GetPName)0x0D57, out var initialStencilBits);
-                Assert.Equal(0, initialStencilBits);
+                GL.GetFramebufferAttachmentParameter(
+                    FramebufferTarget.Framebuffer,
+                    FramebufferAttachment.StencilAttachment,
+                    FramebufferParameterName.FramebufferAttachmentObjectType,
+                    out var initialStencilType);
+                Assert.Equal((int)FramebufferAttachmentObjectType.None, initialStencilType);
 
                 Assert.True(canvas.EnsureStencilBuffer());
 
