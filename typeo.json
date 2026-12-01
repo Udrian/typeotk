@@ -10,8 +10,8 @@
     "Mock/Resources/**;test"
   ],
   "dependencies": [
-    "Udrian@TypeOCore-3.0.1",
-    "Udrian@TypeD-3.0.1;dev",
+    "Udrian@TypeOCore-2.5.0",
+    "Udrian@TypeD-2.6.0;dev",
     "Udrian@TypeODesktop-2.0.0;dev",
     "OpenTK-4.9.4;nuget",
     "StbImageSharp-2.30.16;nuget",
