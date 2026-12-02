@@ -64,7 +64,11 @@ namespace TypeOEngine.Typedeaf.TK.Engine.Services
                 return;
             }
 
-            NativeWindow.ProcessWindowEvents(false);
+            // The static ProcessWindowEvents doesn't advance each window's input state (mouse position/buttons)
+            for (var i = 0; i < TKGames.Count; i++)
+            {
+                TKGames[i].ProcessEvents(0.0);
+            }
 
             for (var i = 0; i < TKGames.Count; i++)
             {
