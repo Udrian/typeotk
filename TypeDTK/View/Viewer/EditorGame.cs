@@ -4,14 +4,15 @@ using TypeD.Models.Interfaces;
 using TypeD.ViewModel;
 using TypeOEngine.Typedeaf.Core.Engine.Graphics.Interfaces;
 using TypeOEngine.Typedeaf.Core;
-using TypeOEngine.Typedeaf.Desktop.Engine.Services;
+using TypeOEngine.Typedeaf.Core.Engine.Interfaces;
+using TypeOEngine.Typedeaf.TK.Engine.Graphics;
 
 namespace TypeDTK.View.Viewer
 {
     internal class EditorGame : Game
     {
         public Vec2i InitSize { get; set; }
-        private WindowService WindowService { get; set; }
+        public string ShaderBasePath { get; set; }
         public FakeWindow Window { get; set; }
         public ICanvas Canvas { get; set; }
         /// <summary>The editor camera, applied right before drawing so it wins over cameras moved by game logic.</summary>
@@ -20,13 +21,14 @@ namespace TypeDTK.View.Viewer
         protected override void Initialize()
         {
             base.Initialize();
-            //TODO: Should use WindowService to create the FakeWindow
             MainWindow = Window = new FakeWindow()
             {
                 Size = InitSize
             };
 
-            Window.Canvas = Canvas = WindowService.CreateCanvas(Window);
+            var canvas = new TKCanvas(Window, new Rectangle(new Vec2(), Window.Size), null, ShaderBasePath);
+            ((IHasContext)this).Context.InitializeObject(canvas);
+            Window.Canvas = Canvas = canvas;
             Scenes.SetScene<EditorScene>();
         }
 

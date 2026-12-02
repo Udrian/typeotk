@@ -45,10 +45,8 @@ public class TypeDTKInitializer : TypeDModuleInitializer
             "Font");
 
         // Icons
-        // The editor copies the module's dev externals (Assets/Icons) into the project when the module loads;
-        // without a project (e.g. in tests) there is no icon folder to register
         if (!string.IsNullOrEmpty(project?.Location))
-            Resources.Get<IIconModel>().AddDefaultIconsPath(Path.Combine(project.Location, "Assets", "Icons"));
+            Resources.Get<IIconModel>().AddDefaultIconsPath(Path.Combine(project.ProjectModuleEditorContentPath, "Assets", "Icons"));
 
         // Viewers
         PanelModel.AddViewer<TKViewer>();

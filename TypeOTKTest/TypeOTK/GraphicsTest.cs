@@ -21,16 +21,49 @@ public class GraphicsTest
             var canvas = (TKCanvas)context.Game.Scenes.Canvas;
 
             Assert.NotEqual(0, canvas.Shader.Handle);
-            Assert.Equal("Shaders/shader.vert", canvas.Shader.VertexShaderSourcePath);
-            Assert.Equal("Shaders/shader.frag", canvas.Shader.FragmentShaderSourcePath);
+            Assert.Equal(Path.Combine(AppContext.BaseDirectory, "Shaders", "shader.vert"), canvas.Shader.VertexShaderSourcePath);
+            Assert.Equal(Path.Combine(AppContext.BaseDirectory, "Shaders", "shader.frag"), canvas.Shader.FragmentShaderSourcePath);
             Assert.Contains("void main", canvas.Shader.VertexShaderSource);
             Assert.Contains("void main", canvas.Shader.FragmentShaderSource);
 
             Assert.NotEqual(0, canvas.TextureShader.Handle);
             Assert.NotEqual(canvas.Shader.Handle, canvas.TextureShader.Handle);
-            Assert.Equal("Shaders/tshader.frag", canvas.TextureShader.FragmentShaderSourcePath);
+            Assert.Equal(Path.Combine(AppContext.BaseDirectory, "Shaders", "tshader.frag"), canvas.TextureShader.FragmentShaderSourcePath);
             context.Exit();
         }).Start();
+    }
+
+    [Fact]
+    public void Canvas_LoadsShadersFromSpecifiedBuildDirectory()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"TypeOTK-shaders-{Guid.NewGuid():N}");
+        var shaders = Path.Combine(directory, "Shaders");
+        Directory.CreateDirectory(shaders);
+        try
+        {
+            foreach (var name in new[] { "shader.vert", "shader.frag", "tshader.vert", "tshader.frag" })
+                File.Copy(Path.Combine(AppContext.BaseDirectory, "Shaders", name), Path.Combine(shaders, name));
+
+            var typeO = Utility.CreateTypeO(context =>
+            {
+                Utility.CreateTKWindow(context.TypeO);
+                var canvas = new TKCanvas(context.Game.MainWindow,
+                    new Rectangle(new Vec2(), context.Game.MainWindow.Size), null, directory);
+                context.InitializeObject(canvas);
+                context.Game.MainWindow.Canvas = canvas;
+            }, draw: context =>
+            {
+                var canvas = (TKCanvas)context.Game.MainWindow.Canvas;
+                Assert.Equal(Path.Combine(shaders, "shader.vert"), canvas.Shader.VertexShaderSourcePath);
+                Assert.Contains("void main", canvas.Shader.VertexShaderSource);
+                context.Exit();
+            });
+            typeO.Start();
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
     }
 
     [Fact]

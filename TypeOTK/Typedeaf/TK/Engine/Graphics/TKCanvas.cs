@@ -44,6 +44,7 @@ namespace TypeOEngine.Typedeaf.TK
             }
 
             private readonly Dictionary<int, StencilBuffer> StencilBuffers = new Dictionary<int, StencilBuffer>();
+            private readonly string ShaderBasePath;
 
             /// <summary>
             /// TKGame attached to the Canvas
@@ -64,11 +65,20 @@ namespace TypeOEngine.Typedeaf.TK
             public Game Game { get; set; }
 
             /// <inheritdoc/>
-            public TKCanvas(IWindow window, Rectangle viewport, TKGameWindow tKGame) : base(window, viewport)
+            public TKCanvas(IWindow window, Rectangle viewport, TKGameWindow tKGame)
+                : this(window, viewport, tKGame, null) { }
+
+            /// <summary>Creates a canvas using the specified base directory for shader files.</summary>
+            /// <param name="window">The window associated with the canvas.</param>
+            /// <param name="viewport">The canvas viewport.</param>
+            /// <param name="tKGame">The associated game window.</param>
+            /// <param name="shaderBasePath">The shader base directory, or null to use the application directory.</param>
+            public TKCanvas(IWindow window, Rectangle viewport, TKGameWindow tKGame, string shaderBasePath) : base(window, viewport)
             {
                 Window = window;
                 Viewport = viewport;
                 TKGame = tKGame;
+                ShaderBasePath = shaderBasePath ?? AppContext.BaseDirectory;
             }
 
             /// <inheritdoc/>
@@ -76,8 +86,8 @@ namespace TypeOEngine.Typedeaf.TK
             {
                 TKGLHelper.ContextGeneration++;
 
-                Shader = new Shader("Shaders/shader.vert", "Shaders/shader.frag");
-                TextureShader = new Shader("Shaders/tshader.vert", "Shaders/tshader.frag");
+                Shader = new Shader(Path.Combine(ShaderBasePath, "Shaders", "shader.vert"), Path.Combine(ShaderBasePath, "Shaders", "shader.frag"));
+                TextureShader = new Shader(Path.Combine(ShaderBasePath, "Shaders", "tshader.vert"), Path.Combine(ShaderBasePath, "Shaders", "tshader.frag"));
                 Shader.Set("useVertexColor", 0);
                 
                 ViewMatrix = Matrix4.CreateTranslation(0.0f, 0.0f, 0.0f);

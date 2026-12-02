@@ -44,6 +44,7 @@ namespace TypeDTK.View.Viewer
                 .SetLogger<EditorGameLogger>(new DefaultLoggerOption() { LogLevel = LogLevel.Debug });
             Game = (EditorGame)EditorTypeO.Context.Game;
             Game.RunSynchronously = false;
+            Game.ShaderBasePath = project.ProjectBuildOutputPath;
 
             foreach (var module in modules)
             {
