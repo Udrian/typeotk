@@ -35,7 +35,7 @@ public partial class ModuleTest
         initializer.Initializer(null);
         try
         {
-            var tkViewer = new TKViewer();
+            var tkViewer = new TKViewer { Project = CreateProject() };
             tkViewer.Init();
             Assert.NotNull(Utility.GetProperty<object>(tkViewer, "Viewer"));
         }
@@ -261,7 +261,7 @@ public partial class ModuleTest
     private static Project CreateProject()
     {
         var constructor = typeof(Project).GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic).Single();
-        var dto = System.Text.Json.JsonSerializer.Deserialize("{\"ProjectName\":\"NudgeTest\"}", constructor.GetParameters()[1].ParameterType);
+        var dto = System.Text.Json.JsonSerializer.Deserialize("{\"ProjectName\":\"NudgeTest\",\"CSProjName\":\"NudgeTest\"}", constructor.GetParameters()[1].ParameterType);
         return (Project)constructor.Invoke(new[] { Path.GetTempPath(), dto });
     }
 

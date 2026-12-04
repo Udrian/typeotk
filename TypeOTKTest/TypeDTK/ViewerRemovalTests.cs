@@ -28,7 +28,7 @@ public class ViewerRemovalTests
     {
         _ = TypeDTKTestExtension.Initializer;
         var projectConstructor = typeof(Project).GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic).Single();
-        var dto = System.Text.Json.JsonSerializer.Deserialize("{\"ProjectName\":\"ViewerTest\"}", projectConstructor.GetParameters()[1].ParameterType);
+        var dto = System.Text.Json.JsonSerializer.Deserialize("{\"ProjectName\":\"ViewerTest\",\"CSProjName\":\"ViewerTest\"}", projectConstructor.GetParameters()[1].ParameterType);
         var project = (Project)projectConstructor.Invoke(new[] { Path.GetTempPath(), dto });
         var tkViewer = new TKViewer { Project = project };
         tkViewer.Init();
