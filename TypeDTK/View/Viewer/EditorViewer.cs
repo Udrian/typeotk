@@ -214,6 +214,16 @@ namespace TypeDTK.View.Viewer
             {
                 var id = GetViewPath(parent.FullParentPath + parent.ID);
                 var parentObject = EditorTypeO.Context.GetTypeOObjectByID<TypeOObject>(id);
+                if (component.IsBasedOn(typeof(Logic)))
+                {
+                    if (parentObject is Entity logicEntity)
+                        return logicEntity.Logics.Create(typeInfo, component.ID);
+                    if (parentObject is Scene logicScene)
+                        return logicScene.Logics.Create(typeInfo, component.ID);
+                    if (parentObject is Game logicGame)
+                        return logicGame.Logics.Create(typeInfo, component.ID);
+                    throw new InvalidOperationException("Logic components require an Entity, Scene, or Game parent.");
+                }
                 if (parentObject is DrawStack parentStack)
                 {
                     if (component.IsBasedOn(typeof(Drawable)))
@@ -232,6 +242,10 @@ namespace TypeDTK.View.Viewer
             if (component.IsBasedOn(typeof(DrawStack)))
             {
                 return Game.Scenes.CurrentScene.CreateDrawStack(component.ID, component.Name);
+            }
+            if (component.IsBasedOn(typeof(Logic)))
+            {
+                return Game.Scenes.CurrentScene.Logics.Create(typeInfo, component.ID);
             }
             if (component.IsBasedOn(typeof(Drawable)))
             {
@@ -324,6 +338,17 @@ namespace TypeDTK.View.Viewer
                     parentWithEntities.Drawables.Destroy(drawable);
                 else
                     Game.Scenes.CurrentScene.Drawables.Destroy(drawable);
+            }
+            else if (obj is Logic logic)
+            {
+                if (logic.Parent is Entity ownerEntity)
+                    ownerEntity.Logics.Destroy(logic);
+                else if (logic.Parent is Scene ownerScene)
+                    ownerScene.Logics.Destroy(logic);
+                else if (logic.Parent is Game ownerGame)
+                    ownerGame.Logics.Destroy(logic);
+                else
+                    throw new InvalidOperationException("Logic components require an Entity, Scene, or Game parent.");
             }
             else if (obj is Scene scene)
             {

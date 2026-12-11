@@ -18,13 +18,21 @@ namespace TypeDTKTest;
 public class ViewerRemovalTests
 {
     [Theory]
-    [InlineData("entity", false)]
-    [InlineData("entity", true)]
-    [InlineData("scene", false)]
-    [InlineData("scene", true)]
-    [InlineData("stack", false)]
-    [InlineData("stack", true)]
-    public void RemovingNodesUpdatesViewer(string rootKind, bool inherited)
+    [InlineData("entity", false, false)]
+    [InlineData("entity", true, false)]
+    [InlineData("scene", false, false)]
+    [InlineData("scene", true, false)]
+    [InlineData("stack", false, false)]
+    [InlineData("stack", true, false)]
+    [InlineData("entity", false, true)]
+    [InlineData("entity", true, true)]
+    [InlineData("scene", false, true)]
+    [InlineData("scene", true, true)]
+    [InlineData("game", false, false)]
+    [InlineData("game", true, false)]
+    [InlineData("game", false, true)]
+    [InlineData("game", true, true)]
+    public void RemovingNodesUpdatesViewer(string rootKind, bool inherited, bool logicChild)
     {
         _ = TypeDTKTestExtension.Initializer;
         var projectConstructor = typeof(Project).GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic).Single();
@@ -49,13 +57,18 @@ public class ViewerRemovalTests
             var root = MakeComponent(rootType, rootId);
             var parent = rootKind == "entity" ? scene.Entities.Create<Entity>(rootId) : null;
             var stack = rootKind == "stack" ? scene.CreateDrawStack(rootId, rootId) : null;
-            var child = MakeComponent(typeof(Entity), "child", root);
-            var nested = MakeComponent(typeof(TestDrawable), "nested", child);
-            nested.BaseInheritedComponent = MakeComponent(typeof(Drawable), "");
-            var childObject = parent == null
+            var child = MakeComponent(logicChild ? typeof(TestLogic) : typeof(Entity), "child", root);
+            if (logicChild)
+                child.BaseInheritedComponent = MakeComponent(typeof(Logic), "");
+            var nested = logicChild ? null : MakeComponent(typeof(TestDrawable), "nested", child);
+            if (nested != null)
+                nested.BaseInheritedComponent = MakeComponent(typeof(Drawable), "");
+            TypeOObject childObject = logicChild
+                ? (parent?.Logics ?? scene.Logics).Create<TestLogic>(id: child.ID)
+                : parent == null
                 ? scene.Entities.Create<Entity>(child.ID, drawStack: stack)
                 : parent.Entities.Create<Entity>(child.ID);
-            var nestedObject = childObject.Drawables.Create<TestDrawable>(nested.ID);
+            var nestedObject = logicChild ? null : ((Entity)childObject).Drawables.Create<TestDrawable>(nested.ID);
             var hooks = ViewModelBase.ResourceModel.Get<IHookModel>();
             var removed = new List<Component>();
             Action<TypeOObjectRemovedFromViewHook> onRemoved = hook => removed.Add(hook.Component);
@@ -77,8 +90,11 @@ public class ViewerRemovalTests
                 Drain(viewer);
 
                 Assert.DoesNotContain(childObject, runtime.Context.ListAllTypeOObjects());
-                Assert.DoesNotContain(nestedObject, runtime.Context.ListAllTypeOObjects());
-                Assert.Equal(new[] { nested, child }, removed);
+                if (nestedObject != null)
+                    Assert.DoesNotContain(nestedObject, runtime.Context.ListAllTypeOObjects());
+                if (logicChild)
+                    Assert.Equal(1, ((TestLogic)childObject).CleanupCount);
+                Assert.Equal(logicChild ? new[] { child } : new[] { nested, child }, removed);
 
                 if (inherited)
                 {
@@ -93,8 +109,17 @@ public class ViewerRemovalTests
                 }
                 Drain(viewer);
                 var prefix = sceneRoot ? scene.ID : scene.ID + "/" + rootId;
-                Assert.NotNull(runtime.Context.GetTypeOObjectByID<Entity>(prefix + "/child"));
-                Assert.NotNull(runtime.Context.GetTypeOObjectByID<TestDrawable>(prefix + "/child/nested"));
+                if (logicChild)
+                {
+                    var restored = runtime.Context.GetTypeOObjectByID<TestLogic>(prefix + "/child");
+                    Assert.NotNull(restored);
+                    Assert.Same(parent ?? (TypeOObject)scene, restored.Parent);
+                }
+                else
+                {
+                    Assert.NotNull(runtime.Context.GetTypeOObjectByID<Entity>(prefix + "/child"));
+                    Assert.NotNull(runtime.Context.GetTypeOObjectByID<TestDrawable>(prefix + "/child/nested"));
+                }
             }
 
             finally
@@ -144,4 +169,12 @@ public class TestDrawable : Drawable
     protected override void Initialize() { }
     protected override void Cleanup() { }
     public override void Draw(ICanvas canvas) { }
+}
+
+public class TestLogic : Logic
+{
+    public int CleanupCount { get; private set; }
+    protected override void Initialize() { }
+    protected override void Cleanup() => CleanupCount++;
+    public override void Update(double dt) { }
 }
