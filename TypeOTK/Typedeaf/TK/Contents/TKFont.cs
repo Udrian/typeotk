@@ -1,4 +1,5 @@
-﻿using FontStashSharp;
+using TypeOEngine.Typedeaf.Core.Attributes;
+using FontStashSharp;
 using OpenTK.Graphics.OpenGL4;
 using Matrix4 = OpenTK.Mathematics.Matrix4;
 using System.Numerics;
@@ -20,6 +21,7 @@ namespace TypeOEngine.Typedeaf.TK
         /// </summary>
         public class TKFont : Font
         {
+            [TypeOInject]
             private ILogger Logger { get; set; }
             private FontSystem FontSystem { get; set; }
             private SpriteFontBase SpriteFont { get; set; }

@@ -1,3 +1,4 @@
+using TypeOEngine.Typedeaf.Core.Attributes;
 using OpenTK.Graphics.OpenGL4;
 using OpenTK.Mathematics;
 using TypeOEngine.Typedeaf.Core;
@@ -19,7 +20,7 @@ namespace TypeOEngine.Typedeaf.TK
         /// <summary>
         /// TK Implementation of Canvas, contains the supplied TKGame object
         /// </summary>
-        public class TKCanvas : Canvas, IHasGame
+        public class TKCanvas : Canvas
         {
             private sealed class StencilBuffer
             {
@@ -62,6 +63,7 @@ namespace TypeOEngine.Typedeaf.TK
             public Matrix4 ProjectionMatrix { get; set; }
 
             /// <summary>Gets or sets the game this canvas belongs to.</summary>
+            [TypeOInject]
             public Game Game { get; set; }
 
             /// <inheritdoc/>
