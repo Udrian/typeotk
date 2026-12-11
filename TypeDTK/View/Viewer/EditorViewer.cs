@@ -82,11 +82,13 @@ namespace TypeDTK.View.Viewer
             });
             AddDeferredHook<ComponentMovedHook>((hook) =>
             {
+                if (hook.Child.IsBasedOn(typeof(EntityData)))
+                    return;
                 // Objects are appended on creation, so re-create the moved node and every later sibling to keep the order.
                 var siblings = hook.Parent.Children.ToList();
                 var start = siblings.IndexOf(hook.Child);
                 if (start < 0) return;
-                var affected = siblings.Skip(start).Where(c => !c.Removed).ToList();
+                var affected = siblings.Skip(start).Where(c => !c.Removed && !c.IsBasedOn(typeof(EntityData))).ToList();
                 foreach (var sibling in affected)
                     RemoveComponentObjects(project, sibling);
                 foreach (var sibling in affected)
@@ -146,6 +148,8 @@ namespace TypeDTK.View.Viewer
             var childComponents = component.Children.Flatten(c => c.Children).ToList();
             foreach (var childComponent in childComponents)
             {
+                if (childComponent.Removed || HasRemovedParent(childComponent, component))
+                    continue;
                 var id = GetViewPath(childComponent.FullParentPath + childComponent.ID);
 
                 var childTypeOObject = EditorTypeO.Context.GetTypeOObjectByID<TypeOObject>(id);
@@ -172,6 +176,14 @@ namespace TypeDTK.View.Viewer
                         HookModel.Shoot(new PropertyChangedHook() { Component = childComponent, Property = property });
                 }
             }
+        }
+
+        private static bool HasRemovedParent(Component child, Component root)
+        {
+            for (var parent = child.ParentComponent; parent != null && parent != root; parent = parent.ParentComponent)
+                if (parent.Removed)
+                    return true;
+            return false;
         }
 
         private void SyncContentBasePath()
@@ -223,6 +235,8 @@ namespace TypeDTK.View.Viewer
                 }
                 else if (parentObject is Entity parentEntity)
                 {
+                    if (component.IsBasedOn(typeof(EntityData)))
+                        return parentEntity.CreateData(typeInfo, component.ID);
                     if (component.IsBasedOn(typeof(Drawable)))
                         return parentEntity.Drawables.Create(typeInfo, component.ID);
                     if (component.IsBasedOn(typeof(Entity)))
@@ -315,6 +329,10 @@ namespace TypeDTK.View.Viewer
                     parentWithEntities.Entities.ProcessRemovals();
                 else
                     Game.Scenes.CurrentScene.Entities.ProcessRemovals();
+            }
+            else if (obj is EntityData data && data.Parent is Entity owner)
+            {
+                owner.DestroyData(data);
             }
             else if (obj is Drawable drawable)
             {
