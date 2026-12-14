@@ -17,6 +17,80 @@ namespace TypeDTKTest;
 
 public class ViewerRemovalTests
 {
+    [Fact]
+    public void EntityDataChildren_LoadAndRespondToLiveEditsAndRemoval()
+    {
+        _ = TypeDTKTestExtension.Initializer;
+        var projectConstructor = typeof(Project).GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic).Single();
+        var dto = System.Text.Json.JsonSerializer.Deserialize("{\"ProjectName\":\"ViewerTest\",\"CSProjName\":\"ViewerTest\"}", projectConstructor.GetParameters()[1].ParameterType);
+        var project = (Project)projectConstructor.Invoke(new[] { Path.GetTempPath(), dto });
+        var tkViewer = new TKViewer { Project = project };
+        tkViewer.Init();
+        var viewer = Utility.GetProperty<object>(tkViewer, "Viewer");
+        var editorGame = Utility.GetProperty<Game>(viewer, "Game");
+        var runtime = Utility.CreateTypeO(update: _ => { });
+        runtime.Context.Game.RunSynchronously = false;
+        runtime.Start();
+        try
+        {
+            var scene = runtime.Context.Game.Scenes.SetScene<TestScene>();
+            typeof(Game).GetProperty(nameof(Game.Scenes)).SetValue(editorGame, runtime.Context.Game.Scenes);
+            Utility.SetProperty(viewer, "EditorTypeO", runtime);
+            var root = MakeComponent(typeof(TestEntityWithData), "owner");
+            root.BaseInheritedComponent = MakeComponent(typeof(Entity), "");
+            var built = MakeComponent(typeof(TestViewerData), "built", root);
+            built.BaseInheritedComponent = MakeComponent(typeof(EntityData), "");
+            var added = MakeComponent(typeof(TestViewerData), "added", root);
+            added.BaseInheritedComponent = MakeComponent(typeof(EntityData), "");
+            added.Properties.Add(new Property { Name = nameof(TestViewerData.Value), Type = typeof(int), Value = 23 });
+            var removed = MakeComponent(typeof(TestViewerData), "removed", root);
+            removed.BaseInheritedComponent = MakeComponent(typeof(EntityData), "");
+            removed.Removed = true;
+
+            viewer.GetType().GetMethod("AddComponent").Invoke(viewer, new object[] { project, root });
+            Drain(viewer);
+
+            var owner = runtime.Context.GetTypeOObjectByID<TestEntityWithData>($"{scene.ID}/owner");
+            var builtData = runtime.Context.GetTypeOObjectByID<TestViewerData>($"{scene.ID}/owner/built");
+            var addedData = runtime.Context.GetTypeOObjectByID<TestViewerData>($"{scene.ID}/owner/added");
+            Assert.Same(owner.BuiltData, builtData);
+            Assert.Equal(23, addedData.Value);
+            Assert.Null(owner.GetDataByID<TestViewerData>("removed"));
+
+            var hooks = ViewModelBase.ResourceModel.Get<IHookModel>();
+            hooks.Shoot(new ComponentMovedHook { Parent = root, Child = built });
+            Drain(viewer);
+            Assert.Same(builtData, owner.GetDataByID<TestViewerData>("built"));
+            Assert.Same(addedData, owner.GetDataByID<TestViewerData>("added"));
+            added.Properties.Last().Value = 47;
+            hooks.Shoot(new PropertyChangedHook { Component = added, Property = added.Properties.Last() });
+            Drain(viewer);
+            Assert.Equal(47, addedData.Value);
+
+            root.Children.Remove(added);
+            hooks.Shoot(new ComponentRemovedHook { Parent = root, Child = added });
+            typeof(Component).GetProperty(nameof(Component.ParentComponent)).SetValue(added, null);
+            Drain(viewer);
+            Assert.False(addedData.Initialized);
+            Assert.Null(owner.GetDataByID<TestViewerData>("added"));
+
+            typeof(Component).GetProperty(nameof(Component.ParentComponent)).SetValue(added, root);
+            root.Children.Add(added);
+            hooks.Shoot(new ComponentAddedHook { Parent = root, Child = added });
+            Drain(viewer);
+            var restored = owner.GetDataByID<TestViewerData>("added");
+            Assert.NotNull(restored);
+            Assert.NotSame(addedData, restored);
+            Assert.Equal(47, restored.Value);
+        }
+        finally
+        {
+            foreach (var removeHook in Utility.GetProperty<List<Action>>(viewer, "RemoveHooks"))
+                removeHook();
+            runtime.Context.Game.Exit();
+        }
+    }
+
     [Theory]
     [InlineData("entity", false, false)]
     [InlineData("entity", true, false)]
@@ -177,4 +251,20 @@ public class TestLogic : Logic
     protected override void Initialize() { }
     protected override void Cleanup() => CleanupCount++;
     public override void Update(double dt) { }
+}
+
+public class TestEntityWithData : Entity
+{
+    public TestViewerData BuiltData { get; private set; }
+    protected override void Initialize()
+    {
+        base.Initialize();
+        BuiltData = CreateData<TestViewerData>("built");
+    }
+}
+
+public class TestViewerData : EntityData
+{
+    public int Value { get; set; }
+    protected override void Initialize() { }
 }

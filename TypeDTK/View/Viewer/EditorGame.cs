@@ -4,13 +4,17 @@ using TypeD.Models.Interfaces;
 using TypeD.ViewModel;
 using TypeOEngine.Typedeaf.Core.Engine.Graphics.Interfaces;
 using TypeOEngine.Typedeaf.Core;
-using TypeOEngine.Typedeaf.Core.Engine.Interfaces;
+using TypeOEngine.Typedeaf.Core.Attributes;
+using TypeOEngine.Typedeaf.Core.Engine;
 using TypeOEngine.Typedeaf.TK.Engine.Graphics;
 
 namespace TypeDTK.View.Viewer
 {
     internal class EditorGame : Game
     {
+        [TypeOInject]
+        private Context Context { get; set; }
+
         public Vec2i InitSize { get; set; }
         public string ShaderBasePath { get; set; }
         public FakeWindow Window { get; set; }
@@ -27,7 +31,7 @@ namespace TypeDTK.View.Viewer
             };
 
             var canvas = new TKCanvas(Window, new Rectangle(new Vec2(), Window.Size), null, ShaderBasePath);
-            ((IHasContext)this).Context.InitializeObject(canvas);
+            Context.InitializeObject(canvas);
             Window.Canvas = Canvas = canvas;
             Scenes.SetScene<EditorScene>();
         }
