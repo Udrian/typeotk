@@ -102,10 +102,6 @@ public class ViewerRemovalTests
     [InlineData("entity", true, true)]
     [InlineData("scene", false, true)]
     [InlineData("scene", true, true)]
-    [InlineData("game", false, false)]
-    [InlineData("game", true, false)]
-    [InlineData("game", false, true)]
-    [InlineData("game", true, true)]
     public void RemovingNodesUpdatesViewer(string rootKind, bool inherited, bool logicChild)
     {
         _ = TypeDTKTestExtension.Initializer;
@@ -200,6 +196,81 @@ public class ViewerRemovalTests
             {
                 hooks.RemoveHook(onRemoved);
             }
+        }
+        finally
+        {
+            foreach (var removeHook in Utility.GetProperty<List<Action>>(viewer, "RemoveHooks"))
+                removeHook();
+            runtime.Context.Game.Exit();
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void GameLogicChangesDoNotModifyViewerScene(bool inherited)
+    {
+        _ = TypeDTKTestExtension.Initializer;
+        var projectConstructor = typeof(Project).GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic).Single();
+        var dto = System.Text.Json.JsonSerializer.Deserialize("{\"ProjectName\":\"ViewerTest\",\"CSProjName\":\"ViewerTest\"}", projectConstructor.GetParameters()[1].ParameterType);
+        var project = (Project)projectConstructor.Invoke(new[] { Path.GetTempPath(), dto });
+        var tkViewer = new TKViewer { Project = project };
+        tkViewer.Init();
+        var viewer = Utility.GetProperty<object>(tkViewer, "Viewer");
+        var editorGame = Utility.GetProperty<Game>(viewer, "Game");
+        var runtime = Utility.CreateTypeO(update: _ => { });
+        runtime.Context.Game.RunSynchronously = false;
+        runtime.Start();
+        try
+        {
+            var scene = runtime.Context.Game.Scenes.SetScene<TestScene>();
+            typeof(Game).GetProperty(nameof(Game.Scenes)).SetValue(editorGame, runtime.Context.Game.Scenes);
+            Utility.SetProperty(viewer, "EditorTypeO", runtime);
+
+            var root = MakeComponent(typeof(Game), "game");
+            var child = MakeComponent(typeof(TestLogic), "child", root);
+            child.BaseInheritedComponent = MakeComponent(typeof(Logic), "");
+            var gameLogic = runtime.Context.Game.Logics.Create<TestLogic>(id: child.ID);
+            var sceneLogic = scene.Logics.Create<TestLogic>(id: child.ID);
+            var hooks = ViewModelBase.ResourceModel.Get<IHookModel>();
+
+            void AssertLogicsUnchanged()
+            {
+                var logics = runtime.Context.ListAllTypeOObjects().OfType<TestLogic>().Where(logic => logic.ID == child.ID).ToList();
+                Assert.Equal(2, logics.Count);
+                Assert.Contains(gameLogic, logics);
+                Assert.Contains(sceneLogic, logics);
+                Assert.Equal(0, gameLogic.CleanupCount);
+                Assert.Equal(0, sceneLogic.CleanupCount);
+            }
+
+            if (inherited)
+            {
+                child.Removed = true;
+                hooks.Shoot(new ComponentRemovedStateChangedHook { Parent = root, Child = child });
+            }
+            else
+            {
+                root.Children.Remove(child);
+                hooks.Shoot(new ComponentRemovedHook { Parent = root, Child = child });
+                typeof(Component).GetProperty(nameof(Component.ParentComponent)).SetValue(child, null);
+            }
+            Drain(viewer);
+            AssertLogicsUnchanged();
+
+            if (inherited)
+            {
+                child.Removed = false;
+                hooks.Shoot(new ComponentRemovedStateChangedHook { Parent = root, Child = child });
+            }
+            else
+            {
+                typeof(Component).GetProperty(nameof(Component.ParentComponent)).SetValue(child, root);
+                root.Children.Add(child);
+                hooks.Shoot(new ComponentAddedHook { Parent = root, Child = child });
+            }
+            Drain(viewer);
+            AssertLogicsUnchanged();
         }
         finally
         {
