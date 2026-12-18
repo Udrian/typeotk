@@ -6,6 +6,7 @@ using TypeD.Models.Interfaces;
 using TypeD.View.Viewer;
 using TypeD.ViewModel;
 using TypeDCore.Models.Data.Hooks;
+using TypeDCore.Components;
 using TypeOEngine.Typedeaf.Core;
 using TypeOEngine.Typedeaf.Core.Common;
 using TypeOEngine.Typedeaf.Core.Engine;
@@ -148,7 +149,7 @@ namespace TypeDTK.View.Viewer
             var childComponents = component.Children.Flatten(c => c.Children).ToList();
             foreach (var childComponent in childComponents)
             {
-                if (childComponent.Removed || HasRemovedParent(childComponent, component))
+                if (childComponent.Removed || childComponent.Template is IGameServiceTemplate || HasRemovedParent(childComponent, component))
                     continue;
                 var id = GetViewPath(childComponent.FullParentPath + childComponent.ID);
 
@@ -279,7 +280,7 @@ namespace TypeDTK.View.Viewer
 
         private void AddComponentToView(Project project, Component child, Component parent)
         {
-            if (parent.IsBasedOn(typeof(Game))) return;
+            if (parent.IsBasedOn(typeof(Game)) || child.Template is IGameServiceTemplate) return;
             var addedObject = InternalAddComponent(project, child, parent);
             if (addedObject == null)
                 return;
@@ -300,6 +301,8 @@ namespace TypeDTK.View.Viewer
                 HookModel.Shoot(new PropertyChangedHook() { Component = component, Property = property });
             foreach (var child in component.Children)
             {
+                if (child.Template is IGameServiceTemplate)
+                    continue;
                 var nested = EditorTypeO.Context.GetTypeOObjectByID<TypeOObject>(GetViewPath(child.FullParentPath + child.ID));
                 if (nested == null && !child.Removed)
                     nested = InternalAddComponent(project, child, component);
