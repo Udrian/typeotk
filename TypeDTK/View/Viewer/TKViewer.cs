@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Media;
 using OpenTK;
 using OpenTK.Mathematics;
 using OpenTKAvalonia;
@@ -29,9 +30,11 @@ namespace TypeDTK.View.Viewer;
 /// <summary>
 /// 
 /// </summary>
-public partial class TKViewer : BaseTkOpenGlControl, IViewer
+public partial class TKViewer : BaseTkOpenGlControl, IViewer, IViewerScreenshot
 {
     private readonly ConcurrentQueue<Action> PendingOperations = new();
+    private readonly ConcurrentQueue<TaskCompletionSource<ViewerScreenshotFrame>> ScreenshotRequests = new();
+    private IImage ScreenshotImage;
     private bool GameInitialized { get; set; }
     /// <summary>Gets or sets the project being viewed.</summary>
     public Project Project { get; set; }
@@ -153,6 +156,7 @@ public partial class TKViewer : BaseTkOpenGlControl, IViewer
     /// <inheritdoc/>
     protected override void OpenTkTeardown()
     {
+        FailScreenshotRequests("The viewer's OpenGL context was destroyed.");
         if (Viewer != null)
             Viewer.Close();
 
@@ -162,6 +166,15 @@ public partial class TKViewer : BaseTkOpenGlControl, IViewer
     /// <inheritdoc/>
     protected override void OpenTkRender()
     {
+        var capture = !ScreenshotRequests.IsEmpty;
+        int[] viewport = null;
+        var framebuffer = 0;
+        if (capture)
+        {
+            viewport = new int[4];
+            GL4.GetInteger(OpenTK.Graphics.OpenGL4.GetPName.Viewport, viewport);
+            GL4.GetInteger(OpenTK.Graphics.OpenGL4.GetPName.DrawFramebufferBinding, out framebuffer);
+        }
         UpdateKeyboardNavigation();
 
         // The game sees the pointer in world coordinates, so editor tools keep working when the camera moves or zooms
@@ -189,6 +202,94 @@ public partial class TKViewer : BaseTkOpenGlControl, IViewer
             if (Viewer != null)
                 Viewer.UpdateAndDraw(MouseState);
         });
+        if (capture)
+            CaptureScreenshotRequests(framebuffer, viewport);
+    }
+
+    /// <inheritdoc/>
+    public async Task<ViewerScreenshotFrame> CaptureFrameAsync(CancellationToken cancellationToken)
+    {
+        var request = new TaskCompletionSource<ViewerScreenshotFrame>(TaskCreationOptions.RunContinuationsAsynchronously);
+        ScreenshotRequests.Enqueue(request);
+        RequestNextFrameRendering();
+        using var registration = cancellationToken.Register(() => request.TrySetCanceled(cancellationToken));
+        return await request.Task;
+    }
+
+    /// <inheritdoc/>
+    public void SetScreenshotImage(IImage image) => ScreenshotImage = image;
+
+    /// <inheritdoc/>
+    public override void Render(DrawingContext context)
+    {
+        base.Render(context);
+        if (ScreenshotImage != null)
+            context.DrawImage(ScreenshotImage, new Rect(Bounds.Size));
+    }
+
+    private void CaptureScreenshotRequests(int framebuffer, int[] viewport)
+    {
+        while (ScreenshotRequests.TryDequeue(out var request))
+        {
+            if (request.Task.IsCompleted) continue;
+            try
+            {
+                if (GameCrashed || viewport[0] != 0 || viewport[1] != 0 || viewport[2] <= 0 || viewport[3] <= 0)
+                    throw new InvalidOperationException("The viewer has no valid rendered frame to capture.");
+                var width = viewport[2];
+                var height = viewport[3];
+                var pixels = new byte[checked(width * height * 4)];
+                GL4.GetInteger(OpenTK.Graphics.OpenGL4.GetPName.ReadFramebufferBinding, out var previousFramebuffer);
+                GL4.GetInteger(OpenTK.Graphics.OpenGL4.GetPName.PixelPackBufferBinding, out var previousBuffer);
+                GL4.GetInteger(OpenTK.Graphics.OpenGL4.GetPName.PackAlignment, out var previousAlignment);
+                GL4.GetInteger(OpenTK.Graphics.OpenGL4.GetPName.PackRowLength, out var previousRowLength);
+                GL4.GetInteger(OpenTK.Graphics.OpenGL4.GetPName.PackSkipRows, out var previousSkipRows);
+                GL4.GetInteger(OpenTK.Graphics.OpenGL4.GetPName.PackSkipPixels, out var previousSkipPixels);
+                try
+                {
+                    GL4.BindFramebuffer(OpenTK.Graphics.OpenGL4.FramebufferTarget.ReadFramebuffer, framebuffer);
+                    GL4.BindBuffer(OpenTK.Graphics.OpenGL4.BufferTarget.PixelPackBuffer, 0);
+                    GL4.PixelStore(OpenTK.Graphics.OpenGL4.PixelStoreParameter.PackAlignment, 1);
+                    GL4.PixelStore(OpenTK.Graphics.OpenGL4.PixelStoreParameter.PackRowLength, 0);
+                    GL4.PixelStore(OpenTK.Graphics.OpenGL4.PixelStoreParameter.PackSkipRows, 0);
+                    GL4.PixelStore(OpenTK.Graphics.OpenGL4.PixelStoreParameter.PackSkipPixels, 0);
+                    GL4.ReadPixels(0, 0, width, height, OpenTK.Graphics.OpenGL4.PixelFormat.Rgba,
+                        OpenTK.Graphics.OpenGL4.PixelType.UnsignedByte, pixels);
+                    var error = GL4.GetError();
+                    if (error != OpenTK.Graphics.OpenGL4.ErrorCode.NoError)
+                        throw new InvalidOperationException($"OpenGL screenshot readback failed: {error}.");
+                }
+                finally
+                {
+                    GL4.BindFramebuffer(OpenTK.Graphics.OpenGL4.FramebufferTarget.ReadFramebuffer, previousFramebuffer);
+                    GL4.BindBuffer(OpenTK.Graphics.OpenGL4.BufferTarget.PixelPackBuffer, previousBuffer);
+                    GL4.PixelStore(OpenTK.Graphics.OpenGL4.PixelStoreParameter.PackAlignment, previousAlignment);
+                    GL4.PixelStore(OpenTK.Graphics.OpenGL4.PixelStoreParameter.PackRowLength, previousRowLength);
+                    GL4.PixelStore(OpenTK.Graphics.OpenGL4.PixelStoreParameter.PackSkipRows, previousSkipRows);
+                    GL4.PixelStore(OpenTK.Graphics.OpenGL4.PixelStoreParameter.PackSkipPixels, previousSkipPixels);
+                }
+                var stride = width * 4;
+                var row = new byte[stride];
+                for (var y = 0; y < height / 2; y++)
+                {
+                    var opposite = (height - y - 1) * stride;
+                    Array.Copy(pixels, y * stride, row, 0, stride);
+                    Array.Copy(pixels, opposite, pixels, y * stride, stride);
+                    Array.Copy(row, 0, pixels, opposite, stride);
+                }
+                request.TrySetResult(new ViewerScreenshotFrame(width, height, pixels));
+            }
+            catch (Exception exception)
+            {
+                request.TrySetException(exception);
+            }
+        }
+    }
+
+    private void FailScreenshotRequests(string message)
+    {
+        while (ScreenshotRequests.TryDequeue(out var request))
+            request.TrySetException(new InvalidOperationException(message));
     }
 
     // Runs game code; a crash of the game or a module stops this viewer's game and is reported, so the editor can reload it
@@ -439,6 +540,7 @@ public partial class TKViewer : BaseTkOpenGlControl, IViewer
     /// <inheritdoc/>
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
+        FailScreenshotRequests("The viewer was detached before its screenshot could be captured.");
         ContextMenuRequestVersion++;
         OpenContextMenu?.Close();
         OpenContextMenu = null;
