@@ -149,7 +149,7 @@ namespace TypeDTK.View.Viewer
             var childComponents = component.Children.OrderBy(DataFirst).Flatten(c => c.Children.OrderBy(DataFirst)).ToList();
             foreach (var childComponent in childComponents)
             {
-                if (childComponent.Removed || childComponent.Template is IGameServiceTemplate || HasRemovedParent(childComponent, component))
+                if (childComponent.Removed || childComponent.Template is IGameServiceTemplate or LogicStateComponentTemplate || HasRemovedParent(childComponent, component))
                     continue;
                 var id = GetViewPath(childComponent.FullParentPath + childComponent.ID);
 
@@ -282,7 +282,7 @@ namespace TypeDTK.View.Viewer
 
         private void AddComponentToView(Project project, Component child, Component parent)
         {
-            if (parent.IsBasedOn(typeof(Game)) || child.Template is IGameServiceTemplate) return;
+            if (parent.IsBasedOn(typeof(Game)) || child.Template is IGameServiceTemplate or LogicStateComponentTemplate) return;
             var addedObject = InternalAddComponent(project, child, parent);
             if (addedObject == null)
                 return;
@@ -303,7 +303,7 @@ namespace TypeDTK.View.Viewer
                 HookModel.Shoot(new PropertyChangedHook() { Component = component, Property = property });
             foreach (var child in component.Children.OrderBy(DataFirst))
             {
-                if (child.Template is IGameServiceTemplate)
+                if (child.Template is IGameServiceTemplate or LogicStateComponentTemplate)
                     continue;
                 var nested = EditorTypeO.Context.GetTypeOObjectByID<TypeOObject>(GetViewPath(child.FullParentPath + child.ID));
                 if (nested == null && !child.Removed)
