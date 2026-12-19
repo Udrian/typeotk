@@ -7,6 +7,7 @@ using TypeD.ViewModel;
 using TypeDCore.Models.Data.Hooks;
 using TypeDTK.View.Viewer;
 using TypeOEngine.Typedeaf.Core;
+using TypeOEngine.Typedeaf.Core.Attributes;
 using TypeOEngine.Typedeaf.Core.Engine;
 using TypeOEngine.Typedeaf.Core.Engine.Graphics.Interfaces;
 using TypeOEngine.Typedeaf.Core.Entities;
@@ -40,10 +41,12 @@ public class ViewerRemovalTests
             root.BaseInheritedComponent = MakeComponent(typeof(Entity), "");
             var built = MakeComponent(typeof(TestViewerData), "built", root);
             built.BaseInheritedComponent = MakeComponent(typeof(EntityData), "");
-            var added = MakeComponent(typeof(TestViewerData), "added", root);
+            var logic = MakeComponent(typeof(TestViewerDataLogic), "logic", root);
+            logic.BaseInheritedComponent = MakeComponent(typeof(Logic), "");
+            var added = MakeComponent(typeof(TestViewerAddedData), "added", root);
             added.BaseInheritedComponent = MakeComponent(typeof(EntityData), "");
             added.Properties.Add(new Property { Name = nameof(TestViewerData.Value), Type = typeof(int), Value = 23 });
-            var removed = MakeComponent(typeof(TestViewerData), "removed", root);
+            var removed = MakeComponent(typeof(TestViewerRemovedData), "removed", root);
             removed.BaseInheritedComponent = MakeComponent(typeof(EntityData), "");
             removed.Removed = true;
 
@@ -52,16 +55,17 @@ public class ViewerRemovalTests
 
             var owner = runtime.Context.GetTypeOObjectByID<TestEntityWithData>($"{scene.ID}/owner");
             var builtData = runtime.Context.GetTypeOObjectByID<TestViewerData>($"{scene.ID}/owner/built");
-            var addedData = runtime.Context.GetTypeOObjectByID<TestViewerData>($"{scene.ID}/owner/added");
+            var addedData = runtime.Context.GetTypeOObjectByID<TestViewerAddedData>($"{scene.ID}/owner/added");
             Assert.Same(owner.BuiltData, builtData);
             Assert.Equal(23, addedData.Value);
-            Assert.Null(owner.GetDataByID<TestViewerData>("removed"));
+            Assert.Same(addedData, owner.Logics.Get<TestViewerDataLogic>().Single().Data);
+            Assert.Null(owner.GetData<TestViewerRemovedData>());
 
             var hooks = ViewModelBase.ResourceModel.Get<IHookModel>();
             hooks.Shoot(new ComponentMovedHook { Parent = root, Child = built });
             Drain(viewer);
-            Assert.Same(builtData, owner.GetDataByID<TestViewerData>("built"));
-            Assert.Same(addedData, owner.GetDataByID<TestViewerData>("added"));
+            Assert.Same(builtData, owner.GetData<TestViewerData>());
+            Assert.Same(addedData, owner.GetData<TestViewerAddedData>());
             added.Properties.Last().Value = 47;
             hooks.Shoot(new PropertyChangedHook { Component = added, Property = added.Properties.Last() });
             Drain(viewer);
@@ -72,13 +76,13 @@ public class ViewerRemovalTests
             typeof(Component).GetProperty(nameof(Component.ParentComponent)).SetValue(added, null);
             Drain(viewer);
             Assert.False(addedData.Initialized);
-            Assert.Null(owner.GetDataByID<TestViewerData>("added"));
+            Assert.Null(owner.GetData<TestViewerAddedData>());
 
             typeof(Component).GetProperty(nameof(Component.ParentComponent)).SetValue(added, root);
             root.Children.Add(added);
             hooks.Shoot(new ComponentAddedHook { Parent = root, Child = added });
             Drain(viewer);
-            var restored = owner.GetDataByID<TestViewerData>("added");
+            var restored = owner.GetData<TestViewerAddedData>();
             Assert.NotNull(restored);
             Assert.NotSame(addedData, restored);
             Assert.Equal(47, restored.Value);
@@ -338,4 +342,16 @@ public class TestViewerData : EntityData
 {
     public int Value { get; set; }
     protected override void Initialize() { }
+}
+
+public class TestViewerAddedData : TestViewerData { }
+public class TestViewerRemovedData : TestViewerData { }
+
+public class TestViewerDataLogic : Logic
+{
+    [TypeOInject]
+    public TestViewerAddedData Data { get; private set; }
+    protected override void Initialize() { }
+    protected override void Cleanup() { }
+    public override void Update(double dt) { }
 }

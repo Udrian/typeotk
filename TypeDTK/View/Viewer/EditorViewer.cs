@@ -146,7 +146,7 @@ namespace TypeDTK.View.Viewer
                 throw new Exception($"Component type '{component.FullName}' does not match the type of the created object '{addedTypeOObject.GetType().FullName}'.");
             HookModel.Shoot(new TypeOObjectAddedToViewHook() { Context = EditorTypeO.Context, TypeOObject = addedTypeOObject, Component = component });
 
-            var childComponents = component.Children.Flatten(c => c.Children).ToList();
+            var childComponents = component.Children.OrderBy(DataFirst).Flatten(c => c.Children.OrderBy(DataFirst)).ToList();
             foreach (var childComponent in childComponents)
             {
                 if (childComponent.Removed || childComponent.Template is IGameServiceTemplate || HasRemovedParent(childComponent, component))
@@ -186,6 +186,8 @@ namespace TypeDTK.View.Viewer
                     return true;
             return false;
         }
+
+        private static int DataFirst(Component component) => component.IsBasedOn(typeof(EntityData)) ? 0 : 1;
 
         private void SyncContentBasePath()
         {
@@ -299,7 +301,7 @@ namespace TypeDTK.View.Viewer
             HookModel.Shoot(new TypeOObjectAddedToViewHook() { Context = EditorTypeO.Context, TypeOObject = obj, Component = component });
             foreach (var property in component.Properties.Where(p => p.Name != "ID" && !p.ReadOnly && component.HasPropertyOverridesFor(p.Name)).ToList())
                 HookModel.Shoot(new PropertyChangedHook() { Component = component, Property = property });
-            foreach (var child in component.Children)
+            foreach (var child in component.Children.OrderBy(DataFirst))
             {
                 if (child.Template is IGameServiceTemplate)
                     continue;
