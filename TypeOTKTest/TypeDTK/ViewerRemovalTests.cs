@@ -10,14 +10,107 @@ using TypeOEngine.Typedeaf.Core;
 using TypeOEngine.Typedeaf.Core.Attributes;
 using TypeOEngine.Typedeaf.Core.Engine;
 using TypeOEngine.Typedeaf.Core.Engine.Graphics.Interfaces;
+using TypeOEngine.Typedeaf.Core.Engine.Contents;
 using TypeOEngine.Typedeaf.Core.Entities;
 using TypeOEngine.Typedeaf.Core.Entities.Drawables;
+using TypeOEngine.Typedeaf.Core.Entities.Interfaces;
 using TypeOTKTest.TypeTest;
 
 namespace TypeDTKTest;
 
 public class ViewerRemovalTests
 {
+    [Fact]
+    public void AnimationPreviewCapturesLiveValuesAndCopiesMutableValues()
+    {
+        _ = TypeDTKTestExtension.Initializer;
+        var constructor = typeof(Project).GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic).Single();
+        var dto = System.Text.Json.JsonSerializer.Deserialize("{\"ProjectName\":\"ViewerTest\",\"CSProjName\":\"ViewerTest\"}",
+            constructor.GetParameters()[1].ParameterType);
+        var project = (Project)constructor.Invoke(new[] { Path.GetTempPath(), dto });
+        var tkViewer = new TKViewer { Project = project };
+        tkViewer.Init();
+        var viewer = Utility.GetProperty<object>(tkViewer, "Viewer");
+        var editorGame = Utility.GetProperty<Game>(viewer, "Game");
+        var runtime = Utility.CreateTypeO(update: _ => { });
+        runtime.Context.Game.RunSynchronously = false;
+        runtime.Start();
+        try
+        {
+            var scene = runtime.Context.Game.Scenes.SetScene<TestScene>();
+            typeof(Game).GetProperty(nameof(Game.Scenes)).SetValue(editorGame, runtime.Context.Game.Scenes);
+            typeof(Game).GetProperty(nameof(Game.ContentLoader)).SetValue(editorGame, runtime.Context.Game.ContentLoader);
+            Utility.SetProperty(viewer, "EditorTypeO", runtime);
+            var source = MakeComponent(typeof(TestPreviewAnimation), "animation");
+            var child = MakeComponent(typeof(TestPreviewDrawable), "shape", source);
+            child.Properties.Add(new Property { Name = nameof(TestPreviewDrawable.Amount), Type = typeof(double), Value = 100d });
+            child.Properties.Add(new Property { Name = nameof(TestPreviewDrawable.Points), Type = typeof(List<int>), Value = new List<int>() });
+            child.Properties.Add(new Property { Name = nameof(TestPreviewDrawable.Asset), Type = typeof(TestPreviewContent), Value = "base.png" });
+            child.Properties.Add(new Property { Name = nameof(TestPreviewDrawable.Mode), Type = typeof(TestPreviewMode), Value = TestPreviewMode.First });
+            child.Properties.Add(new Property { Name = nameof(Drawable.Hidden), Type = typeof(bool), Value = false });
+            var animation = scene.Entities.Create<TestPreviewAnimation>("animation");
+            var drawable = animation.Drawables.Create<TestPreviewDrawable>("shape");
+            var asset = new TestPreviewContent();
+            typeof(TypeOEngine.Typedeaf.Core.Engine.Contents.Content).GetProperty("FilePath")
+                .SetValue(asset, Path.Combine(editorGame.ContentLoader.BasePath, "preview.png"));
+            drawable.Asset = asset;
+            animation.Clip.Layers.Add(new AnimationLayer
+            {
+                TargetId = "shape",
+                Keyframes = new() { new AnimationKeyframe { Values = new()
+                {
+                    [nameof(TestPreviewDrawable.Amount)] = default,
+                    [nameof(TestPreviewDrawable.Points)] = default,
+                    [nameof(TestPreviewDrawable.Asset)] = default,
+                    [nameof(TestPreviewDrawable.Mode)] = default
+                } } }
+            });
+            animation.Clip.Validate();
+            animation.Clip.Layers.Add(new AnimationLayer
+            {
+                Targets = new() { new() { TargetId = "shape", Properties = new() { "Amount" } } }
+            });
+            var capture = viewer.GetType().GetMethod("CapturePreviewValues", BindingFlags.Instance | BindingFlags.NonPublic);
+            var targets = new[] { (Component: child, Id: child.ID, Path: child.FullParentPath + child.ID,
+                Properties: child.Properties.Select(property => (property.Name, property.Type)).ToArray()) };
+            animation.SetPreviewFrame(5);
+            var result = (IReadOnlyDictionary<Component, IReadOnlyDictionary<string, object>>)capture.Invoke(viewer, new object[] { targets, animation });
+            Assert.Equal(5d, result[child]["Amount"]);
+            Assert.Equal("preview.png", result[child]["Asset"]);
+            Assert.Equal(TestPreviewMode.Second, result[child]["Mode"]);
+            Assert.Equal(new[] { 5 }, (List<int>)result[child]["Points"]);
+            animation.SetPreviewFrame(10);
+            Assert.Equal(new[] { 5 }, (List<int>)result[child]["Points"]);
+            Assert.Equal(100d, child.Properties.Single(property => property.Name == "Amount").Value);
+            var hooks = ViewModelBase.ResourceModel.Get<IHookModel>();
+            PropertyPreviewHook response = null;
+            Action<PropertyPreviewHook> onPreview = hook => response = hook;
+            hooks.AddHook(onPreview);
+            try
+            {
+                var amount = child.Properties.Single(property => property.Name == "Amount");
+                amount.Value = 42d;
+                hooks.Shoot(new PropertyChangedHook { Component = child, Property = amount });
+                Drain(viewer);
+                Assert.Equal(42d, animation.BaseAmount);
+                var requestId = Guid.NewGuid();
+                hooks.Shoot(new AnimationPreviewHook { Project = project, Component = source, Frame = 7, RequestId = requestId });
+                Drain(viewer);
+                Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+                Assert.NotNull(response);
+                Assert.Equal(requestId, response.RequestId);
+                Assert.Equal(7d, response.Values[child]["Amount"]);
+            }
+            finally { hooks.RemoveHook(onPreview); }
+        }
+        finally
+        {
+            foreach (var removeHook in Utility.GetProperty<List<Action>>(viewer, "RemoveHooks"))
+                removeHook();
+            runtime.Context.Game.Exit();
+        }
+    }
+
     [Fact]
     public void EntityDataChildren_LoadAndRespondToLiveEditsAndRemoval()
     {
@@ -318,6 +411,41 @@ public class TestDrawable : Drawable
     protected override void Initialize() { }
     protected override void Cleanup() { }
     public override void Draw(ICanvas canvas) { }
+}
+
+public class TestPreviewDrawable : TestDrawable
+{
+    public double Amount { get; set; }
+    public List<int> Points { get; set; } = new();
+    public TestPreviewContent Asset { get; set; }
+    public TestPreviewMode Mode { get; set; } = TestPreviewMode.Second;
+}
+
+public enum TestPreviewMode { First, Second }
+
+public class TestPreviewContent : TypeOEngine.Typedeaf.Core.Engine.Contents.Content
+{
+    protected override void Load(string path) { }
+    protected override void Cleanup() { }
+}
+
+public class TestPreviewAnimation : Entity, IAnimationPlayer
+{
+    public AnimationClip Clip { get; set; } = new();
+    public double BaseAmount { get; private set; }
+    public void PrepareAnimation() { }
+    public void SetPreviewBaseValue(TypeOEngine.Typedeaf.Core.Engine.TypeOObject child, string propertyName, object value)
+    {
+        if (propertyName == nameof(TestPreviewDrawable.Amount)) BaseAmount = (double)value;
+    }
+    public void SetPreviewFrame(int? frame)
+    {
+        if (!frame.HasValue) return;
+        var drawable = Drawables.Get<TestPreviewDrawable>().Single();
+        drawable.Amount = frame.Value;
+        drawable.Points.Clear();
+        drawable.Points.Add(frame.Value);
+    }
 }
 
 public class TestLogic : Logic
