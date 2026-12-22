@@ -1,0 +1,28 @@
+{
+  "releases": [
+    {
+      "version": "2.1.0",
+      "features": [
+        "Support animation timeline previews and module-defined objects in the editor viewer.",
+        "Add texture-region sampling for sprite-sheet frames."
+      ],
+      "fixes": [
+        "Resolve displayed-root timeline preview requests and run viewer hook operations on the render thread."
+      ],
+      "breakingChanges": []
+    },
+    {
+      "version": "2.0.0",
+      "features": [
+        "Support logic and entity data components in the editor viewer.",
+        "Skip non-visual service nodes and authored logic states in the viewer."
+      ],
+      "fixes": [
+        "Improve viewer component ordering and removal, and use injected context and logger dependencies."
+      ],
+      "breakingChanges": [
+        "Require TypeOCore 2.0.0 and TypeODesktop 2.0.0; TKCanvas no longer implements the removed IHasGame interface."
+      ]
+    }
+  ]
+}
