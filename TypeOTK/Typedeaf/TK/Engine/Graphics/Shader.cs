@@ -143,7 +143,7 @@ namespace TypeOEngine.Typedeaf.TK
             public void Set(string name, double x, double y, double z, double w)
             {
                 Use();
-                GL.Uniform4(UniformLocations[name], x, y, z, w);
+                GL.Uniform4(UniformLocations[name], (float)x, (float)y, (float)z, (float)w);
                 TKGLHelper.CheckGLError();
             }
 
