@@ -9,6 +9,7 @@ using TypeDTK.View.Viewer;
 using TypeOEngine.Typedeaf.Core;
 using TypeOEngine.Typedeaf.Core.Attributes;
 using TypeOEngine.Typedeaf.Core.Engine;
+using TypeOEngine.Typedeaf.Core.Engine.Interfaces;
 using TypeOEngine.Typedeaf.Core.Engine.Graphics.Interfaces;
 using TypeOEngine.Typedeaf.Core.Engine.Contents;
 using TypeOEngine.Typedeaf.Core.Entities;
@@ -20,6 +21,135 @@ namespace TypeDTKTest;
 
 public class ViewerRemovalTests
 {
+    [Theory]
+    [InlineData("scene")]
+    [InlineData("entity")]
+    [InlineData("logic")]
+    public void OrdinaryComponents_CanBeAddedRemovedAndRestored(string parentKind)
+    {
+        _ = TypeDTKTestExtension.Initializer;
+        var constructor = typeof(Project).GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic).Single();
+        var dto = System.Text.Json.JsonSerializer.Deserialize("{\"ProjectName\":\"ViewerTest\",\"CSProjName\":\"ViewerTest\"}",
+            constructor.GetParameters()[1].ParameterType);
+        var project = (Project)constructor.Invoke(new[] { Path.GetTempPath(), dto });
+        var tkViewer = new TKViewer { Project = project };
+        tkViewer.Init();
+        var viewer = Utility.GetProperty<object>(tkViewer, "Viewer");
+        var editorGame = Utility.GetProperty<Game>(viewer, "Game");
+        var runtime = Utility.CreateTypeO(update: _ => { });
+        runtime.Context.Game.RunSynchronously = false;
+        runtime.Start();
+        var hooks = ViewModelBase.ResourceModel.Get<IHookModel>();
+        Action<ViewerObjectCreateHook> create = hook =>
+        {
+            if (hook.RuntimeType != typeof(TestChildComponent)) return;
+            var child = new TestChildComponent { Parent = hook.Parent };
+            hook.Context.InitializeObject(child, hook.Parent, hook.Component.ID);
+            hook.Result = child;
+        };
+        Action<ViewerObjectRemoveHook> remove = hook =>
+        {
+            if (hook.Object is not TestChildComponent) return;
+            hook.Context.CleanupObject(hook.Object);
+            hook.Handled = true;
+        };
+        hooks.AddHook(create);
+        hooks.AddHook(remove);
+        try
+        {
+            var scene = runtime.Context.Game.Scenes.SetScene<TestScene>();
+            typeof(Game).GetProperty(nameof(Game.Scenes)).SetValue(editorGame, runtime.Context.Game.Scenes);
+            Utility.SetProperty(viewer, "EditorTypeO", runtime);
+            var parent = parentKind switch
+            {
+                "scene" => MakeComponent(typeof(TestScene), scene.ID),
+                "entity" => MakeComponent(typeof(TestEntityWithData), "owner"),
+                _ => MakeComponent(typeof(TestLogic), "owner")
+            };
+            if (parentKind == "entity") parent.BaseInheritedComponent = MakeComponent(typeof(Entity), "");
+            if (parentKind == "logic") parent.BaseInheritedComponent = MakeComponent(typeof(Logic), "");
+            var child = MakeComponent(typeof(TestChildComponent), "child", parent);
+            viewer.GetType().GetMethod("AddComponent").Invoke(viewer,
+                new object[] { project, parentKind == "scene" ? child : parent });
+            Drain(viewer);
+
+            var path = parentKind == "scene" ? $"{scene.ID}/child" : $"{scene.ID}/owner/child";
+            var first = runtime.Context.GetTypeOObjectByID<TestChildComponent>(path);
+            Assert.NotNull(first);
+            child.Removed = true;
+            hooks.Shoot(new ComponentRemovedStateChangedHook { Parent = parent, Child = child });
+            Drain(viewer);
+            Assert.False(first.Initialized);
+            child.Removed = false;
+            hooks.Shoot(new ComponentRemovedStateChangedHook { Parent = parent, Child = child });
+            Drain(viewer);
+            var restored = runtime.Context.GetTypeOObjectByID<TestChildComponent>(path);
+            Assert.NotNull(restored);
+            Assert.NotSame(first, restored);
+        }
+        finally
+        {
+            hooks.RemoveHook(create);
+            hooks.RemoveHook(remove);
+            foreach (var removeHook in Utility.GetProperty<List<Action>>(viewer, "RemoveHooks"))
+                removeHook();
+            runtime.Context.Game.Exit();
+        }
+    }
+
+    [Fact]
+    public void LogicChildren_CanBeAddedRemovedAndRestoredInViewer()
+    {
+        _ = TypeDTKTestExtension.Initializer;
+        var constructor = typeof(Project).GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic).Single();
+        var dto = System.Text.Json.JsonSerializer.Deserialize("{\"ProjectName\":\"ViewerTest\",\"CSProjName\":\"ViewerTest\"}",
+            constructor.GetParameters()[1].ParameterType);
+        var project = (Project)constructor.Invoke(new[] { Path.GetTempPath(), dto });
+        var tkViewer = new TKViewer { Project = project };
+        tkViewer.Init();
+        var viewer = Utility.GetProperty<object>(tkViewer, "Viewer");
+        var editorGame = Utility.GetProperty<Game>(viewer, "Game");
+        var runtime = Utility.CreateTypeO(update: _ => { });
+        runtime.Context.Game.RunSynchronously = false;
+        runtime.Start();
+        try
+        {
+            var scene = runtime.Context.Game.Scenes.SetScene<TestScene>();
+            typeof(Game).GetProperty(nameof(Game.Scenes)).SetValue(editorGame, runtime.Context.Game.Scenes);
+            Utility.SetProperty(viewer, "EditorTypeO", runtime);
+            var owner = MakeComponent(typeof(TestLogic), "owner");
+            owner.BaseInheritedComponent = MakeComponent(typeof(Logic), "");
+            var nested = MakeComponent(typeof(TestLogic), "nested", owner);
+            nested.BaseInheritedComponent = MakeComponent(typeof(Logic), "");
+            viewer.GetType().GetMethod("AddComponent").Invoke(viewer, new object[] { project, owner });
+            Drain(viewer);
+
+            var parentObject = runtime.Context.GetTypeOObjectByID<TestLogic>($"{scene.ID}/owner");
+            var childObject = runtime.Context.GetTypeOObjectByID<TestLogic>($"{scene.ID}/owner/nested");
+            Assert.Same(parentObject, childObject.Parent);
+
+            var hooks = ViewModelBase.ResourceModel.Get<IHookModel>();
+            nested.Removed = true;
+            hooks.Shoot(new ComponentRemovedStateChangedHook { Parent = owner, Child = nested });
+            Drain(viewer);
+            Assert.False(childObject.Initialized);
+            Assert.Empty(parentObject.Logics.Get<TestLogic>());
+
+            nested.Removed = false;
+            hooks.Shoot(new ComponentRemovedStateChangedHook { Parent = owner, Child = nested });
+            Drain(viewer);
+            var restored = Assert.Single(parentObject.Logics.Get<TestLogic>());
+            Assert.NotSame(childObject, restored);
+            Assert.True(restored.Initialized);
+        }
+        finally
+        {
+            foreach (var removeHook in Utility.GetProperty<List<Action>>(viewer, "RemoveHooks"))
+                removeHook();
+            runtime.Context.Game.Exit();
+        }
+    }
+
     [Fact]
     public void AnimationPreviewCapturesLiveValuesAndCopiesMutableValues()
     {
@@ -454,6 +584,13 @@ public class TestLogic : Logic
     protected override void Initialize() { }
     protected override void Cleanup() => CleanupCount++;
     public override void Update(double dt) { }
+}
+
+public class TestChildComponent : TypeOObject, IHasParent
+{
+    public TypeOObject Parent { get; set; }
+    protected override void Initialize() { }
+    protected override void Cleanup() { }
 }
 
 public class TestEntityWithData : Entity

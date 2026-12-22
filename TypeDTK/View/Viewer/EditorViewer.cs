@@ -147,7 +147,7 @@ namespace TypeDTK.View.Viewer
                 else
                 {
                     var parentObj = EditorTypeO.Context.GetTypeOObjectByID<TypeOObject>(GetViewPath(hook.Parent.FullParentPath + hook.Parent.ID));
-                    if (parentObj is Entity || parentObj is Scene || parentObj is DrawStack)
+                    if (parentObj is Entity || parentObj is Scene || parentObj is DrawStack || parentObj is Logic)
                         AddComponentToView(project, hook.Child, hook.Parent);
                 }
             });
@@ -196,9 +196,11 @@ namespace TypeDTK.View.Viewer
         public void Clear()
         {
             if (Game == null) return;
+            HookModel.Shoot(new ViewerClearingHook { Context = EditorTypeO.Context });
             Game.Scenes.CurrentScene.Entities.Clear();
             Game.Scenes.CurrentScene.Entities.Update(0);
             Game.Scenes.CurrentScene.Drawables.Clear();
+            Game.Scenes.CurrentScene.Logics.Destroy<Logic>();
             if(!(Game.Scenes.CurrentScene is EditorScene))
             {
                 Game.Scenes.ClearScenes();
@@ -297,6 +299,14 @@ namespace TypeDTK.View.Viewer
             var typeInfo = ResolveType(project, component.FullName);
             if (typeInfo == null) return null;
 
+            var liveParent = parent == null ? Game.Scenes.CurrentScene
+                : EditorTypeO.Context.GetTypeOObjectByID<TypeOObject>(GetViewPath(parent.FullParentPath + parent.ID));
+            var custom = HookModel.Shoot(new ViewerObjectCreateHook
+            {
+                Context = EditorTypeO.Context, Component = component, RuntimeType = typeInfo, Parent = liveParent
+            });
+            if (custom.Result != null) return custom.Result;
+
             if (parent != null)
             {
                 var id = GetViewPath(parent.FullParentPath + parent.ID);
@@ -309,7 +319,9 @@ namespace TypeDTK.View.Viewer
                         return logicScene.Logics.Create(typeInfo, component.ID);
                     if (parentObject is Game logicGame)
                         return logicGame.Logics.Create(typeInfo, component.ID);
-                    throw new InvalidOperationException("Logic components require an Entity, Scene, or Game parent.");
+                    if (parentObject is Logic parentLogic)
+                        return parentLogic.Logics.Create(typeInfo, component.ID);
+                    throw new InvalidOperationException("Logic components require an Entity, Scene, Game, or Logic parent.");
                 }
                 if (parentObject is DrawStack parentStack)
                 {
@@ -411,6 +423,8 @@ namespace TypeDTK.View.Viewer
 
         private void InternalRemoveComponent(Project project, TypeOObject obj)
         {
+            if (HookModel.Shoot(new ViewerObjectRemoveHook { Context = EditorTypeO.Context, Object = obj }).Handled)
+                return;
             if (obj is DrawStack drawStack)
             {
                 Game.Scenes.CurrentScene.RemoveDrawStack(drawStack.ID);
@@ -438,14 +452,7 @@ namespace TypeDTK.View.Viewer
             }
             else if (obj is Logic logic)
             {
-                if (logic.Parent is Entity ownerEntity)
-                    ownerEntity.Logics.Destroy(logic);
-                else if (logic.Parent is Scene ownerScene)
-                    ownerScene.Logics.Destroy(logic);
-                else if (logic.Parent is Game ownerGame)
-                    ownerGame.Logics.Destroy(logic);
-                else
-                    throw new InvalidOperationException("Logic components require an Entity, Scene, or Game parent.");
+                (logic.LogicManager ?? throw new InvalidOperationException("The logic has no owning manager.")).Destroy(logic);
             }
             else if (obj is Scene scene)
             {
