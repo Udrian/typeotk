@@ -12,6 +12,7 @@ using TypeOEngine.Typedeaf.Core.Engine;
 using TypeOEngine.Typedeaf.Core.Engine.Interfaces;
 using TypeOEngine.Typedeaf.Core.Engine.Graphics.Interfaces;
 using TypeOEngine.Typedeaf.Core.Engine.Contents;
+using TypeOEngine.Typedeaf.Core.Engine.Events;
 using TypeOEngine.Typedeaf.Core.Entities;
 using TypeOEngine.Typedeaf.Core.Entities.Drawables;
 using TypeOEngine.Typedeaf.Core.Entities.Interfaces;
@@ -141,6 +142,62 @@ public class ViewerRemovalTests
             var restored = Assert.Single(parentObject.Logics.Get<TestLogic>());
             Assert.NotSame(childObject, restored);
             Assert.True(restored.Initialized);
+        }
+        finally
+        {
+            foreach (var removeHook in Utility.GetProperty<List<Action>>(viewer, "RemoveHooks"))
+                removeHook();
+            runtime.Context.Game.Exit();
+        }
+    }
+
+    [Fact]
+    public void AnimationPreview_UsesDisplayedRootAfterItsRuntimeIdIsAssigned()
+    {
+        _ = TypeDTKTestExtension.Initializer;
+        var constructor = typeof(Project).GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic).Single();
+        var dto = System.Text.Json.JsonSerializer.Deserialize("{\"ProjectName\":\"ViewerTest\",\"CSProjName\":\"ViewerTest\"}",
+            constructor.GetParameters()[1].ParameterType);
+        var project = (Project)constructor.Invoke(new[] { Path.GetTempPath(), dto });
+        var tkViewer = new TKViewer { Project = project };
+        tkViewer.Init();
+        var viewer = Utility.GetProperty<object>(tkViewer, "Viewer");
+        var editorGame = Utility.GetProperty<Game>(viewer, "Game");
+        var runtime = Utility.CreateTypeO(update: _ => { });
+        runtime.Context.Game.RunSynchronously = false;
+        runtime.Start();
+        try
+        {
+            var scene = runtime.Context.Game.Scenes.SetScene<TestScene>();
+            typeof(Game).GetProperty(nameof(Game.Scenes)).SetValue(editorGame, runtime.Context.Game.Scenes);
+            typeof(Game).GetProperty(nameof(Game.ContentLoader)).SetValue(editorGame, runtime.Context.Game.ContentLoader);
+            Utility.SetProperty(viewer, "EditorTypeO", runtime);
+            var source = MakeComponent(typeof(TestPreviewAnimation), "");
+            source.BaseInheritedComponent = MakeComponent(typeof(Entity), "");
+            var child = MakeComponent(typeof(TestPreviewDrawable), "shape", source);
+            child.BaseInheritedComponent = MakeComponent(typeof(Drawable), "");
+            var hooks = ViewModelBase.ResourceModel.Get<IHookModel>();
+            hooks.Shoot(new AnimationPreviewHook
+            {
+                Project = project, Component = source, Frame = 3, Events = new[] { "Footstep" }
+            });
+            viewer.GetType().GetMethod("AddComponent").Invoke(viewer, new object[] { project, source });
+            Assert.False(string.IsNullOrEmpty(source.ID));
+            var animation = runtime.Context.GetTypeOObjectByID<TestPreviewAnimation>($"{scene.ID}/{source.ID}");
+            var emitted = 0;
+            using var subscription = animation.Events.GetOrCreateLocalSignal<TypeOEvent>("Footstep")
+                .Subscribe(_ => emitted++);
+            Drain(viewer);
+            Assert.Equal(new[] { "Footstep" }, animation.PreviewEvents);
+            Assert.Equal(1, emitted);
+            Assert.Equal(3d, animation.Drawables.Get<TestPreviewDrawable>().Single().Amount);
+            hooks.Shoot(new AnimationPreviewHook
+            {
+                Project = project, Component = source, Frame = 7, Events = new[] { "Footstep" }
+            });
+            Drain(viewer);
+            Assert.Equal(2, emitted);
+            Assert.Equal(7d, animation.Drawables.Get<TestPreviewDrawable>().Single().Amount);
         }
         finally
         {
@@ -562,8 +619,14 @@ public class TestPreviewContent : TypeOEngine.Typedeaf.Core.Engine.Contents.Cont
 public class TestPreviewAnimation : Entity, IAnimationPlayer
 {
     public AnimationClip Clip { get; set; } = new();
+    public List<string> PreviewEvents { get; } = new();
     public double BaseAmount { get; private set; }
     public void PrepareAnimation() { }
+    public void EmitPreviewEvents(IReadOnlyList<string> names)
+    {
+        PreviewEvents.AddRange(names);
+        foreach (var name in names) Events.GetOrCreateLocalSignal<TypeOEvent>(name).Emit(new TypeOEvent());
+    }
     public void SetPreviewBaseValue(TypeOEngine.Typedeaf.Core.Engine.TypeOObject child, string propertyName, object value)
     {
         if (propertyName == nameof(TestPreviewDrawable.Amount)) BaseAmount = (double)value;

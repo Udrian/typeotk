@@ -13,6 +13,7 @@ using TypeOEngine.Typedeaf.Core;
 using TypeOEngine.Typedeaf.Core.Common;
 using TypeOEngine.Typedeaf.Core.Engine;
 using TypeOEngine.Typedeaf.Core.Engine.Contents;
+using TypeOEngine.Typedeaf.Core.Engine.Events;
 using TypeOEngine.Typedeaf.Core.Engine.Interfaces;
 using TypeOEngine.Typedeaf.Core.Entities;
 using TypeOEngine.Typedeaf.Core.Entities.Drawables;
@@ -35,6 +36,9 @@ namespace TypeDTK.View.Viewer
         // current, so every handler is queued and run from UpdateAndDraw inside the render pass.
         private ConcurrentQueue<Action> PendingHookOperations { get; } = new();
         private List<Action> RemoveHooks { get; } = new();
+        private HashSet<string> MissingPreviewSignals { get; } = new(StringComparer.Ordinal);
+        private Component DisplayedComponent { get; set; }
+        private TypeOObject DisplayedObject { get; set; }
         private bool Closed { get; set; }
 
         public EditorViewer(Project project, List<Tuple<Module, ModuleOption>> modules)
@@ -89,9 +93,23 @@ namespace TypeDTK.View.Viewer
                 PendingHookOperations.Enqueue(() =>
                 {
                     var id = GetViewPath(path);
-                    if (EditorTypeO.Context.GetTypeOObjectByID<TypeOObject>(id) is IAnimationPlayer animation)
+                    var target = ReferenceEquals(hook.Component, DisplayedComponent)
+                        ? DisplayedObject : EditorTypeO.Context.GetTypeOObjectByID<TypeOObject>(id);
+                    if (target is IAnimationPlayer animation)
                     {
                         animation.SetPreviewFrame(hook.Frame);
+                        if (hook.Events is { Count: > 0 })
+                        {
+                            var available = EventSignal.GetDefinitions(animation.GetType())
+                                .Where(signal => signal.EventType == typeof(TypeOEvent))
+                                .Select(signal => signal.Name).ToHashSet(StringComparer.Ordinal);
+                            var declared = hook.Component.EventGraph.Emitters.Select(port => port.Name).ToHashSet(StringComparer.Ordinal);
+                            foreach (var missing in hook.Events.Where(name => declared.Contains(name) && !available.Contains(name)).Distinct())
+                                if (MissingPreviewSignals.Add(animation.GetType().FullName + "." + missing))
+                                    ViewModelBase.ResourceModel.Get<ILogModel>().Log(
+                                        $"Animation preview event '{missing}' is unavailable. Build and reload the project to preview it.");
+                            animation.EmitPreviewEvents(hook.Events);
+                        }
                         if (hook.Frame.HasValue)
                         {
                             var values = CapturePreviewValues(targets, animation);
@@ -196,6 +214,8 @@ namespace TypeDTK.View.Viewer
         public void Clear()
         {
             if (Game == null) return;
+            DisplayedComponent = null;
+            DisplayedObject = null;
             HookModel.Shoot(new ViewerClearingHook { Context = EditorTypeO.Context });
             Game.Scenes.CurrentScene.Entities.Clear();
             Game.Scenes.CurrentScene.Entities.Update(0);
@@ -216,6 +236,8 @@ namespace TypeDTK.View.Viewer
                 return;
 
             component.ID = addedTypeOObject.ID;
+            DisplayedComponent = component;
+            DisplayedObject = addedTypeOObject;
             if (component.FullName != addedTypeOObject.GetType().FullName)
                 throw new Exception($"Component type '{component.FullName}' does not match the type of the created object '{addedTypeOObject.GetType().FullName}'.");
             HookModel.Shoot(new TypeOObjectAddedToViewHook() { Context = EditorTypeO.Context, TypeOObject = addedTypeOObject, Component = component });
