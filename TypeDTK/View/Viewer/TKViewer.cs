@@ -91,11 +91,14 @@ public partial class TKViewer : BaseTkOpenGlControl, IViewer
     /// <summary>Creates the underlying viewer with the desktop and TK modules and hooks size changes.</summary>
     public void Init()
     {
-        Viewer = new EditorViewer(Project, new List<Tuple<TypeOEngine.Typedeaf.Core.Engine.Module, TypeOEngine.Typedeaf.Core.Engine.ModuleOption>>()
+        var modules = new ViewerModulesHook();
+        modules.Modules.AddRange(new List<Tuple<TypeOEngine.Typedeaf.Core.Engine.Module, TypeOEngine.Typedeaf.Core.Engine.ModuleOption>>()
             {
                 new Tuple<TypeOEngine.Typedeaf.Core.Engine.Module, TypeOEngine.Typedeaf.Core.Engine.ModuleOption>(new DesktopModule(), new DesktopModuleOption() {}),
                 new Tuple<TypeOEngine.Typedeaf.Core.Engine.Module, TypeOEngine.Typedeaf.Core.Engine.ModuleOption>(new TKModule(), new TKModuleOption() {})
             });
+        HookModel?.Shoot(modules);
+        Viewer = new EditorViewer(Project, modules.Modules);
         Viewer.SetCamera(Camera);
         this.SizeChanged += (object sender, SizeChangedEventArgs e) => { SetWindowSize(e.NewSize); };
     }

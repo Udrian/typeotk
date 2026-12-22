@@ -9,15 +9,295 @@ using TypeDTK.View.Viewer;
 using TypeOEngine.Typedeaf.Core;
 using TypeOEngine.Typedeaf.Core.Attributes;
 using TypeOEngine.Typedeaf.Core.Engine;
+using TypeOEngine.Typedeaf.Core.Engine.Interfaces;
 using TypeOEngine.Typedeaf.Core.Engine.Graphics.Interfaces;
+using TypeOEngine.Typedeaf.Core.Engine.Contents;
+using TypeOEngine.Typedeaf.Core.Engine.Events;
 using TypeOEngine.Typedeaf.Core.Entities;
 using TypeOEngine.Typedeaf.Core.Entities.Drawables;
+using TypeOEngine.Typedeaf.Core.Entities.Interfaces;
 using TypeOTKTest.TypeTest;
 
 namespace TypeDTKTest;
 
 public class ViewerRemovalTests
 {
+    [Theory]
+    [InlineData("scene")]
+    [InlineData("entity")]
+    [InlineData("logic")]
+    public void OrdinaryComponents_CanBeAddedRemovedAndRestored(string parentKind)
+    {
+        _ = TypeDTKTestExtension.Initializer;
+        var constructor = typeof(Project).GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic).Single();
+        var dto = System.Text.Json.JsonSerializer.Deserialize("{\"ProjectName\":\"ViewerTest\",\"CSProjName\":\"ViewerTest\"}",
+            constructor.GetParameters()[1].ParameterType);
+        var project = (Project)constructor.Invoke(new[] { Path.GetTempPath(), dto });
+        var tkViewer = new TKViewer { Project = project };
+        tkViewer.Init();
+        var viewer = Utility.GetProperty<object>(tkViewer, "Viewer");
+        var editorGame = Utility.GetProperty<Game>(viewer, "Game");
+        var runtime = Utility.CreateTypeO(update: _ => { });
+        runtime.Context.Game.RunSynchronously = false;
+        runtime.Start();
+        var hooks = ViewModelBase.ResourceModel.Get<IHookModel>();
+        Action<ViewerObjectCreateHook> create = hook =>
+        {
+            if (hook.RuntimeType != typeof(TestChildComponent)) return;
+            var child = new TestChildComponent { Parent = hook.Parent };
+            hook.Context.InitializeObject(child, hook.Parent, hook.Component.ID);
+            hook.Result = child;
+        };
+        Action<ViewerObjectRemoveHook> remove = hook =>
+        {
+            if (hook.Object is not TestChildComponent) return;
+            hook.Context.CleanupObject(hook.Object);
+            hook.Handled = true;
+        };
+        hooks.AddHook(create);
+        hooks.AddHook(remove);
+        try
+        {
+            var scene = runtime.Context.Game.Scenes.SetScene<TestScene>();
+            typeof(Game).GetProperty(nameof(Game.Scenes)).SetValue(editorGame, runtime.Context.Game.Scenes);
+            Utility.SetProperty(viewer, "EditorTypeO", runtime);
+            var parent = parentKind switch
+            {
+                "scene" => MakeComponent(typeof(TestScene), scene.ID),
+                "entity" => MakeComponent(typeof(TestEntityWithData), "owner"),
+                _ => MakeComponent(typeof(TestLogic), "owner")
+            };
+            if (parentKind == "entity") parent.BaseInheritedComponent = MakeComponent(typeof(Entity), "");
+            if (parentKind == "logic") parent.BaseInheritedComponent = MakeComponent(typeof(Logic), "");
+            var child = MakeComponent(typeof(TestChildComponent), "child", parent);
+            viewer.GetType().GetMethod("AddComponent").Invoke(viewer,
+                new object[] { project, parentKind == "scene" ? child : parent });
+            Drain(viewer);
+
+            var path = parentKind == "scene" ? $"{scene.ID}/child" : $"{scene.ID}/owner/child";
+            var first = runtime.Context.GetTypeOObjectByID<TestChildComponent>(path);
+            Assert.NotNull(first);
+            child.Removed = true;
+            hooks.Shoot(new ComponentRemovedStateChangedHook { Parent = parent, Child = child });
+            Drain(viewer);
+            Assert.False(first.Initialized);
+            child.Removed = false;
+            hooks.Shoot(new ComponentRemovedStateChangedHook { Parent = parent, Child = child });
+            Drain(viewer);
+            var restored = runtime.Context.GetTypeOObjectByID<TestChildComponent>(path);
+            Assert.NotNull(restored);
+            Assert.NotSame(first, restored);
+        }
+        finally
+        {
+            hooks.RemoveHook(create);
+            hooks.RemoveHook(remove);
+            foreach (var removeHook in Utility.GetProperty<List<Action>>(viewer, "RemoveHooks"))
+                removeHook();
+            runtime.Context.Game.Exit();
+        }
+    }
+
+    [Fact]
+    public void LogicChildren_CanBeAddedRemovedAndRestoredInViewer()
+    {
+        _ = TypeDTKTestExtension.Initializer;
+        var constructor = typeof(Project).GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic).Single();
+        var dto = System.Text.Json.JsonSerializer.Deserialize("{\"ProjectName\":\"ViewerTest\",\"CSProjName\":\"ViewerTest\"}",
+            constructor.GetParameters()[1].ParameterType);
+        var project = (Project)constructor.Invoke(new[] { Path.GetTempPath(), dto });
+        var tkViewer = new TKViewer { Project = project };
+        tkViewer.Init();
+        var viewer = Utility.GetProperty<object>(tkViewer, "Viewer");
+        var editorGame = Utility.GetProperty<Game>(viewer, "Game");
+        var runtime = Utility.CreateTypeO(update: _ => { });
+        runtime.Context.Game.RunSynchronously = false;
+        runtime.Start();
+        try
+        {
+            var scene = runtime.Context.Game.Scenes.SetScene<TestScene>();
+            typeof(Game).GetProperty(nameof(Game.Scenes)).SetValue(editorGame, runtime.Context.Game.Scenes);
+            Utility.SetProperty(viewer, "EditorTypeO", runtime);
+            var owner = MakeComponent(typeof(TestLogic), "owner");
+            owner.BaseInheritedComponent = MakeComponent(typeof(Logic), "");
+            var nested = MakeComponent(typeof(TestLogic), "nested", owner);
+            nested.BaseInheritedComponent = MakeComponent(typeof(Logic), "");
+            viewer.GetType().GetMethod("AddComponent").Invoke(viewer, new object[] { project, owner });
+            Drain(viewer);
+
+            var parentObject = runtime.Context.GetTypeOObjectByID<TestLogic>($"{scene.ID}/owner");
+            var childObject = runtime.Context.GetTypeOObjectByID<TestLogic>($"{scene.ID}/owner/nested");
+            Assert.Same(parentObject, childObject.Parent);
+
+            var hooks = ViewModelBase.ResourceModel.Get<IHookModel>();
+            nested.Removed = true;
+            hooks.Shoot(new ComponentRemovedStateChangedHook { Parent = owner, Child = nested });
+            Drain(viewer);
+            Assert.False(childObject.Initialized);
+            Assert.Empty(parentObject.Logics.Get<TestLogic>());
+
+            nested.Removed = false;
+            hooks.Shoot(new ComponentRemovedStateChangedHook { Parent = owner, Child = nested });
+            Drain(viewer);
+            var restored = Assert.Single(parentObject.Logics.Get<TestLogic>());
+            Assert.NotSame(childObject, restored);
+            Assert.True(restored.Initialized);
+        }
+        finally
+        {
+            foreach (var removeHook in Utility.GetProperty<List<Action>>(viewer, "RemoveHooks"))
+                removeHook();
+            runtime.Context.Game.Exit();
+        }
+    }
+
+    [Fact]
+    public void AnimationPreview_UsesDisplayedRootAfterItsRuntimeIdIsAssigned()
+    {
+        _ = TypeDTKTestExtension.Initializer;
+        var constructor = typeof(Project).GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic).Single();
+        var dto = System.Text.Json.JsonSerializer.Deserialize("{\"ProjectName\":\"ViewerTest\",\"CSProjName\":\"ViewerTest\"}",
+            constructor.GetParameters()[1].ParameterType);
+        var project = (Project)constructor.Invoke(new[] { Path.GetTempPath(), dto });
+        var tkViewer = new TKViewer { Project = project };
+        tkViewer.Init();
+        var viewer = Utility.GetProperty<object>(tkViewer, "Viewer");
+        var editorGame = Utility.GetProperty<Game>(viewer, "Game");
+        var runtime = Utility.CreateTypeO(update: _ => { });
+        runtime.Context.Game.RunSynchronously = false;
+        runtime.Start();
+        try
+        {
+            var scene = runtime.Context.Game.Scenes.SetScene<TestScene>();
+            typeof(Game).GetProperty(nameof(Game.Scenes)).SetValue(editorGame, runtime.Context.Game.Scenes);
+            typeof(Game).GetProperty(nameof(Game.ContentLoader)).SetValue(editorGame, runtime.Context.Game.ContentLoader);
+            Utility.SetProperty(viewer, "EditorTypeO", runtime);
+            var source = MakeComponent(typeof(TestPreviewAnimation), "");
+            source.BaseInheritedComponent = MakeComponent(typeof(Entity), "");
+            var child = MakeComponent(typeof(TestPreviewDrawable), "shape", source);
+            child.BaseInheritedComponent = MakeComponent(typeof(Drawable), "");
+            var hooks = ViewModelBase.ResourceModel.Get<IHookModel>();
+            hooks.Shoot(new AnimationPreviewHook
+            {
+                Project = project, Component = source, Frame = 3, Events = new[] { "Footstep" }
+            });
+            viewer.GetType().GetMethod("AddComponent").Invoke(viewer, new object[] { project, source });
+            Assert.False(string.IsNullOrEmpty(source.ID));
+            var animation = runtime.Context.GetTypeOObjectByID<TestPreviewAnimation>($"{scene.ID}/{source.ID}");
+            var emitted = 0;
+            using var subscription = animation.Events.GetOrCreateLocalSignal<TypeOEvent>("Footstep")
+                .Subscribe(_ => emitted++);
+            Drain(viewer);
+            Assert.Equal(new[] { "Footstep" }, animation.PreviewEvents);
+            Assert.Equal(1, emitted);
+            Assert.Equal(3d, animation.Drawables.Get<TestPreviewDrawable>().Single().Amount);
+            hooks.Shoot(new AnimationPreviewHook
+            {
+                Project = project, Component = source, Frame = 7, Events = new[] { "Footstep" }
+            });
+            Drain(viewer);
+            Assert.Equal(2, emitted);
+            Assert.Equal(7d, animation.Drawables.Get<TestPreviewDrawable>().Single().Amount);
+        }
+        finally
+        {
+            foreach (var removeHook in Utility.GetProperty<List<Action>>(viewer, "RemoveHooks"))
+                removeHook();
+            runtime.Context.Game.Exit();
+        }
+    }
+
+    [Fact]
+    public void AnimationPreviewCapturesLiveValuesAndCopiesMutableValues()
+    {
+        _ = TypeDTKTestExtension.Initializer;
+        var constructor = typeof(Project).GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic).Single();
+        var dto = System.Text.Json.JsonSerializer.Deserialize("{\"ProjectName\":\"ViewerTest\",\"CSProjName\":\"ViewerTest\"}",
+            constructor.GetParameters()[1].ParameterType);
+        var project = (Project)constructor.Invoke(new[] { Path.GetTempPath(), dto });
+        var tkViewer = new TKViewer { Project = project };
+        tkViewer.Init();
+        var viewer = Utility.GetProperty<object>(tkViewer, "Viewer");
+        var editorGame = Utility.GetProperty<Game>(viewer, "Game");
+        var runtime = Utility.CreateTypeO(update: _ => { });
+        runtime.Context.Game.RunSynchronously = false;
+        runtime.Start();
+        try
+        {
+            var scene = runtime.Context.Game.Scenes.SetScene<TestScene>();
+            typeof(Game).GetProperty(nameof(Game.Scenes)).SetValue(editorGame, runtime.Context.Game.Scenes);
+            typeof(Game).GetProperty(nameof(Game.ContentLoader)).SetValue(editorGame, runtime.Context.Game.ContentLoader);
+            Utility.SetProperty(viewer, "EditorTypeO", runtime);
+            var source = MakeComponent(typeof(TestPreviewAnimation), "animation");
+            var child = MakeComponent(typeof(TestPreviewDrawable), "shape", source);
+            child.Properties.Add(new Property { Name = nameof(TestPreviewDrawable.Amount), Type = typeof(double), Value = 100d });
+            child.Properties.Add(new Property { Name = nameof(TestPreviewDrawable.Points), Type = typeof(List<int>), Value = new List<int>() });
+            child.Properties.Add(new Property { Name = nameof(TestPreviewDrawable.Asset), Type = typeof(TestPreviewContent), Value = "base.png" });
+            child.Properties.Add(new Property { Name = nameof(TestPreviewDrawable.Mode), Type = typeof(TestPreviewMode), Value = TestPreviewMode.First });
+            child.Properties.Add(new Property { Name = nameof(Drawable.Hidden), Type = typeof(bool), Value = false });
+            var animation = scene.Entities.Create<TestPreviewAnimation>("animation");
+            var drawable = animation.Drawables.Create<TestPreviewDrawable>("shape");
+            var asset = new TestPreviewContent();
+            typeof(TypeOEngine.Typedeaf.Core.Engine.Contents.Content).GetProperty("FilePath")
+                .SetValue(asset, Path.Combine(editorGame.ContentLoader.BasePath, "preview.png"));
+            drawable.Asset = asset;
+            animation.Clip.Layers.Add(new AnimationLayer
+            {
+                TargetId = "shape",
+                Keyframes = new() { new AnimationKeyframe { Values = new()
+                {
+                    [nameof(TestPreviewDrawable.Amount)] = default,
+                    [nameof(TestPreviewDrawable.Points)] = default,
+                    [nameof(TestPreviewDrawable.Asset)] = default,
+                    [nameof(TestPreviewDrawable.Mode)] = default
+                } } }
+            });
+            animation.Clip.Validate();
+            animation.Clip.Layers.Add(new AnimationLayer
+            {
+                Targets = new() { new() { TargetId = "shape", Properties = new() { "Amount" } } }
+            });
+            var capture = viewer.GetType().GetMethod("CapturePreviewValues", BindingFlags.Instance | BindingFlags.NonPublic);
+            var targets = new[] { (Component: child, Id: child.ID, Path: child.FullParentPath + child.ID,
+                Properties: child.Properties.Select(property => (property.Name, property.Type)).ToArray()) };
+            animation.SetPreviewFrame(5);
+            var result = (IReadOnlyDictionary<Component, IReadOnlyDictionary<string, object>>)capture.Invoke(viewer, new object[] { targets, animation });
+            Assert.Equal(5d, result[child]["Amount"]);
+            Assert.Equal("preview.png", result[child]["Asset"]);
+            Assert.Equal(TestPreviewMode.Second, result[child]["Mode"]);
+            Assert.Equal(new[] { 5 }, (List<int>)result[child]["Points"]);
+            animation.SetPreviewFrame(10);
+            Assert.Equal(new[] { 5 }, (List<int>)result[child]["Points"]);
+            Assert.Equal(100d, child.Properties.Single(property => property.Name == "Amount").Value);
+            var hooks = ViewModelBase.ResourceModel.Get<IHookModel>();
+            PropertyPreviewHook response = null;
+            Action<PropertyPreviewHook> onPreview = hook => response = hook;
+            hooks.AddHook(onPreview);
+            try
+            {
+                var amount = child.Properties.Single(property => property.Name == "Amount");
+                amount.Value = 42d;
+                hooks.Shoot(new PropertyChangedHook { Component = child, Property = amount });
+                Drain(viewer);
+                Assert.Equal(42d, animation.BaseAmount);
+                var requestId = Guid.NewGuid();
+                hooks.Shoot(new AnimationPreviewHook { Project = project, Component = source, Frame = 7, RequestId = requestId });
+                Drain(viewer);
+                Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+                Assert.NotNull(response);
+                Assert.Equal(requestId, response.RequestId);
+                Assert.Equal(7d, response.Values[child]["Amount"]);
+            }
+            finally { hooks.RemoveHook(onPreview); }
+        }
+        finally
+        {
+            foreach (var removeHook in Utility.GetProperty<List<Action>>(viewer, "RemoveHooks"))
+                removeHook();
+            runtime.Context.Game.Exit();
+        }
+    }
+
     [Fact]
     public void EntityDataChildren_LoadAndRespondToLiveEditsAndRemoval()
     {
@@ -320,12 +600,60 @@ public class TestDrawable : Drawable
     public override void Draw(ICanvas canvas) { }
 }
 
+public class TestPreviewDrawable : TestDrawable
+{
+    public double Amount { get; set; }
+    public List<int> Points { get; set; } = new();
+    public TestPreviewContent Asset { get; set; }
+    public TestPreviewMode Mode { get; set; } = TestPreviewMode.Second;
+}
+
+public enum TestPreviewMode { First, Second }
+
+public class TestPreviewContent : TypeOEngine.Typedeaf.Core.Engine.Contents.Content
+{
+    protected override void Load(string path) { }
+    protected override void Cleanup() { }
+}
+
+public class TestPreviewAnimation : Entity, IAnimationPlayer
+{
+    public AnimationClip Clip { get; set; } = new();
+    public List<string> PreviewEvents { get; } = new();
+    public double BaseAmount { get; private set; }
+    public void PrepareAnimation() { }
+    public void EmitPreviewEvents(IReadOnlyList<string> names)
+    {
+        PreviewEvents.AddRange(names);
+        foreach (var name in names) Events.GetOrCreateLocalSignal<TypeOEvent>(name).Emit(new TypeOEvent());
+    }
+    public void SetPreviewBaseValue(TypeOEngine.Typedeaf.Core.Engine.TypeOObject child, string propertyName, object value)
+    {
+        if (propertyName == nameof(TestPreviewDrawable.Amount)) BaseAmount = (double)value;
+    }
+    public void SetPreviewFrame(int? frame)
+    {
+        if (!frame.HasValue) return;
+        var drawable = Drawables.Get<TestPreviewDrawable>().Single();
+        drawable.Amount = frame.Value;
+        drawable.Points.Clear();
+        drawable.Points.Add(frame.Value);
+    }
+}
+
 public class TestLogic : Logic
 {
     public int CleanupCount { get; private set; }
     protected override void Initialize() { }
     protected override void Cleanup() => CleanupCount++;
     public override void Update(double dt) { }
+}
+
+public class TestChildComponent : TypeOObject, IHasParent
+{
+    public TypeOObject Parent { get; set; }
+    protected override void Initialize() { }
+    protected override void Cleanup() { }
 }
 
 public class TestEntityWithData : Entity

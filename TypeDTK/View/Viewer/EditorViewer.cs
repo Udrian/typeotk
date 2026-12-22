@@ -1,4 +1,6 @@
 using System.Collections.Concurrent;
+using System.Text.Json;
+using Avalonia.Threading;
 using TypeD.Helpers;
 using TypeD.Models.Data;
 using TypeD.Models.Data.Hooks;
@@ -11,11 +13,14 @@ using TypeOEngine.Typedeaf.Core;
 using TypeOEngine.Typedeaf.Core.Common;
 using TypeOEngine.Typedeaf.Core.Engine;
 using TypeOEngine.Typedeaf.Core.Engine.Contents;
+using TypeOEngine.Typedeaf.Core.Engine.Events;
+using TypeOEngine.Typedeaf.Core.Engine.Interfaces;
 using TypeOEngine.Typedeaf.Core.Entities;
 using TypeOEngine.Typedeaf.Core.Entities.Drawables;
 using TypeOEngine.Typedeaf.Core.Entities.Interfaces;
 using TypeOEngine.Typedeaf.Desktop.Engine.Hardwares.Interfaces;
 using TypeOEngine.Typedeaf.TK.Engine.Graphics;
+using EngineContent = TypeOEngine.Typedeaf.Core.Engine.Contents.Content;
 using Module = TypeOEngine.Typedeaf.Core.Engine.Module;
 
 namespace TypeDTK.View.Viewer
@@ -31,6 +36,9 @@ namespace TypeDTK.View.Viewer
         // current, so every handler is queued and run from UpdateAndDraw inside the render pass.
         private ConcurrentQueue<Action> PendingHookOperations { get; } = new();
         private List<Action> RemoveHooks { get; } = new();
+        private HashSet<string> MissingPreviewSignals { get; } = new(StringComparer.Ordinal);
+        private Component DisplayedComponent { get; set; }
+        private TypeOObject DisplayedObject { get; set; }
         private bool Closed { get; set; }
 
         public EditorViewer(Project project, List<Tuple<Module, ModuleOption>> modules)
@@ -70,6 +78,53 @@ namespace TypeDTK.View.Viewer
                 if (definition != null && definition.ValueType != definition.Type)
                     return;
                 objType.GetProperty(hook.Property.Name)?.SetValue(obj, value);
+                UpdateAnimationBaseValue(obj, hook.Property.Name, value);
+            });
+            AddHook<AnimationPreviewHook>(hook =>
+            {
+                if (!ReferenceEquals(hook.Project, Project)) return;
+                var path = hook.Component.FullParentPath + hook.Component.ID;
+                var targets = hook.Frame.HasValue
+                    ? hook.Component.Children.Where(child => !child.Removed)
+                        .Select(child => (Component: child, Id: child.ID, Path: child.FullParentPath + child.ID,
+                            Properties: child.Properties.Select(property => (property.Name, property.Type)).ToArray()))
+                        .ToArray()
+                    : null;
+                PendingHookOperations.Enqueue(() =>
+                {
+                    var id = GetViewPath(path);
+                    var target = ReferenceEquals(hook.Component, DisplayedComponent)
+                        ? DisplayedObject : EditorTypeO.Context.GetTypeOObjectByID<TypeOObject>(id);
+                    if (target is IAnimationPlayer animation)
+                    {
+                        animation.SetPreviewFrame(hook.Frame);
+                        if (hook.Events is { Count: > 0 })
+                        {
+                            var available = EventSignal.GetDefinitions(animation.GetType())
+                                .Where(signal => signal.EventType == typeof(TypeOEvent))
+                                .Select(signal => signal.Name).ToHashSet(StringComparer.Ordinal);
+                            var declared = hook.Component.EventGraph.Emitters.Select(port => port.Name).ToHashSet(StringComparer.Ordinal);
+                            foreach (var missing in hook.Events.Where(name => declared.Contains(name) && !available.Contains(name)).Distinct())
+                                if (MissingPreviewSignals.Add(animation.GetType().FullName + "." + missing))
+                                    ViewModelBase.ResourceModel.Get<ILogModel>().Log(
+                                        $"Animation preview event '{missing}' is unavailable. Build and reload the project to preview it.");
+                            animation.EmitPreviewEvents(hook.Events);
+                        }
+                        if (hook.Frame.HasValue)
+                        {
+                            var values = CapturePreviewValues(targets, animation);
+                            Dispatcher.UIThread.Post(() =>
+                            {
+                                if (!Closed)
+                                    HookModel.Shoot(new PropertyPreviewHook
+                                    {
+                                        Project = Project, Source = hook.Component, RequestId = hook.RequestId,
+                                        Active = true, Values = values
+                                    });
+                            });
+                        }
+                    }
+                });
             });
             AddDeferredHook<ContentLoadRequestedHook>((hook) =>
             {
@@ -106,13 +161,48 @@ namespace TypeDTK.View.Viewer
                 {
                     RemoveComponentObjects(project, hook.Child);
                 }
+
                 else
                 {
                     var parentObj = EditorTypeO.Context.GetTypeOObjectByID<TypeOObject>(GetViewPath(hook.Parent.FullParentPath + hook.Parent.ID));
-                    if (parentObj is Entity || parentObj is Scene || parentObj is DrawStack)
+                    if (parentObj is Entity || parentObj is Scene || parentObj is DrawStack || parentObj is Logic)
                         AddComponentToView(project, hook.Child, hook.Parent);
                 }
             });
+        }
+
+        private IReadOnlyDictionary<Component, IReadOnlyDictionary<string, object>> CapturePreviewValues(
+            (Component Component, string Id, string Path, (string Name, Type Type)[] Properties)[] targets,
+            IAnimationPlayer animation)
+        {
+            var result = new Dictionary<Component, IReadOnlyDictionary<string, object>>();
+            foreach (var group in animation.Clip.Layers.SelectMany(layer => layer.Targets)
+                .GroupBy(target => target.TargetId, StringComparer.Ordinal))
+            {
+                var descriptor = targets.FirstOrDefault(child => child.Id == group.Key);
+                if (descriptor.Component == null) continue;
+                var id = GetViewPath(descriptor.Path);
+                var target = EditorTypeO.Context.GetTypeOObjectByID<TypeOObject>(id);
+                if (target == null) continue;
+                var names = group.SelectMany(target => target.Properties).ToHashSet(StringComparer.Ordinal);
+                var values = new Dictionary<string, object>(StringComparer.Ordinal);
+                foreach (var property in descriptor.Properties.Where(property => names.Contains(property.Name)))
+                {
+                    var reflected = target.GetType().GetProperty(property.Name);
+                    if (reflected?.CanRead != true || reflected.GetIndexParameters().Length != 0) continue;
+                    var value = reflected.GetValue(target);
+                    if (typeof(EngineContent).IsAssignableFrom(property.Type))
+                        value = value is EngineContent content ? Path.GetRelativePath(Game.ContentLoader.BasePath, content.FilePath) : null;
+                    else if (value != null)
+                    {
+                        var json = JsonSerializer.SerializeToElement(value, property.Type, AnimationClip.SerializationOptions);
+                        value = json.Deserialize(property.Type, AnimationClip.SerializationOptions);
+                    }
+                    values.Add(property.Name, value);
+                }
+                result.Add(descriptor.Component, values);
+            }
+            return result;
         }
 
         public void Start()
@@ -124,9 +214,13 @@ namespace TypeDTK.View.Viewer
         public void Clear()
         {
             if (Game == null) return;
+            DisplayedComponent = null;
+            DisplayedObject = null;
+            HookModel.Shoot(new ViewerClearingHook { Context = EditorTypeO.Context });
             Game.Scenes.CurrentScene.Entities.Clear();
             Game.Scenes.CurrentScene.Entities.Update(0);
             Game.Scenes.CurrentScene.Drawables.Clear();
+            Game.Scenes.CurrentScene.Logics.Destroy<Logic>();
             if(!(Game.Scenes.CurrentScene is EditorScene))
             {
                 Game.Scenes.ClearScenes();
@@ -142,6 +236,8 @@ namespace TypeDTK.View.Viewer
                 return;
 
             component.ID = addedTypeOObject.ID;
+            DisplayedComponent = component;
+            DisplayedObject = addedTypeOObject;
             if (component.FullName != addedTypeOObject.GetType().FullName)
                 throw new Exception($"Component type '{component.FullName}' does not match the type of the created object '{addedTypeOObject.GetType().FullName}'.");
             HookModel.Shoot(new TypeOObjectAddedToViewHook() { Context = EditorTypeO.Context, TypeOObject = addedTypeOObject, Component = component });
@@ -225,6 +321,14 @@ namespace TypeDTK.View.Viewer
             var typeInfo = ResolveType(project, component.FullName);
             if (typeInfo == null) return null;
 
+            var liveParent = parent == null ? Game.Scenes.CurrentScene
+                : EditorTypeO.Context.GetTypeOObjectByID<TypeOObject>(GetViewPath(parent.FullParentPath + parent.ID));
+            var custom = HookModel.Shoot(new ViewerObjectCreateHook
+            {
+                Context = EditorTypeO.Context, Component = component, RuntimeType = typeInfo, Parent = liveParent
+            });
+            if (custom.Result != null) return custom.Result;
+
             if (parent != null)
             {
                 var id = GetViewPath(parent.FullParentPath + parent.ID);
@@ -237,7 +341,9 @@ namespace TypeDTK.View.Viewer
                         return logicScene.Logics.Create(typeInfo, component.ID);
                     if (parentObject is Game logicGame)
                         return logicGame.Logics.Create(typeInfo, component.ID);
-                    throw new InvalidOperationException("Logic components require an Entity, Scene, or Game parent.");
+                    if (parentObject is Logic parentLogic)
+                        return parentLogic.Logics.Create(typeInfo, component.ID);
+                    throw new InvalidOperationException("Logic components require an Entity, Scene, Game, or Logic parent.");
                 }
                 if (parentObject is DrawStack parentStack)
                 {
@@ -311,6 +417,8 @@ namespace TypeDTK.View.Viewer
                 if (nested != null)
                     SyncAddedComponent(project, child, nested);
             }
+            if (obj is IAnimationPlayer animation)
+                PendingHookOperations.Enqueue(animation.PrepareAnimation);
         }
 
         private void RemoveComponentObjects(Project project, Component component, string path = null)
@@ -337,6 +445,8 @@ namespace TypeDTK.View.Viewer
 
         private void InternalRemoveComponent(Project project, TypeOObject obj)
         {
+            if (HookModel.Shoot(new ViewerObjectRemoveHook { Context = EditorTypeO.Context, Object = obj }).Handled)
+                return;
             if (obj is DrawStack drawStack)
             {
                 Game.Scenes.CurrentScene.RemoveDrawStack(drawStack.ID);
@@ -364,14 +474,7 @@ namespace TypeDTK.View.Viewer
             }
             else if (obj is Logic logic)
             {
-                if (logic.Parent is Entity ownerEntity)
-                    ownerEntity.Logics.Destroy(logic);
-                else if (logic.Parent is Scene ownerScene)
-                    ownerScene.Logics.Destroy(logic);
-                else if (logic.Parent is Game ownerGame)
-                    ownerGame.Logics.Destroy(logic);
-                else
-                    throw new InvalidOperationException("Logic components require an Entity, Scene, or Game parent.");
+                (logic.LogicManager ?? throw new InvalidOperationException("The logic has no owning manager.")).Destroy(logic);
             }
             else if (obj is Scene scene)
             {
@@ -431,6 +534,7 @@ namespace TypeDTK.View.Viewer
             if (request.Association == null)
             {
                 property.SetValue(obj, null);
+                UpdateAnimationBaseValue(obj, request.Property.Name, null);
                 return;
             }
 
@@ -440,7 +544,14 @@ namespace TypeDTK.View.Viewer
                 .MakeGenericMethod(request.Association.EngineImplementationType);
             var content = load.Invoke(Game.ContentLoader, new object[] { request.Path });
             property.SetValue(obj, content);
+            UpdateAnimationBaseValue(obj, request.Property.Name, content);
             request.Loaded?.Invoke(content);
+        }
+
+        private static void UpdateAnimationBaseValue(TypeOObject child, string propertyName, object value)
+        {
+            if (child is IHasParent parent && parent.Parent is IAnimationPlayer animation)
+                animation.SetPreviewBaseValue(child, propertyName, value);
         }
 
         public void Close()
@@ -454,6 +565,7 @@ namespace TypeDTK.View.Viewer
             RemoveHooks.Clear();
             PendingHookOperations.Clear();
 
+            HookModel.Shoot(new ViewerUnloadedHook { Project = Project });
             Game.Exit();
         }
 
