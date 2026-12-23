@@ -44,6 +44,11 @@ namespace TypeOEngine.Typedeaf.TK
             /// <inheritdoc/>
             protected override void Load(string path)
             {
+                OwningContext.InvokeOnMainThread(() => LoadOnMainThread(path));
+            }
+
+            private void LoadOnMainThread(string path)
+            {
                 Release();
 
                 // Obsolete setting kept to preserve the current glyph rendering behavior.
@@ -62,7 +67,7 @@ namespace TypeOEngine.Typedeaf.TK
             /// <inheritdoc/>
             protected override void Cleanup()
             {
-                Release();
+                OwningContext.InvokeOnMainThread(Release);
             }
 
             private void Release()

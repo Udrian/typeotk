@@ -1,6 +1,6 @@
 {
   "name": "TypeOTK",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "externals": [
     "Shaders/tshader.frag",
     "Shaders/tshader.vert",
@@ -10,7 +10,7 @@
     "Mock/Resources/**;test"
   ],
   "dependencies": [
-    "Udrian@TypeOCore-2.1.0",
+    "Udrian@TypeOCore-2.2.0",
     "Udrian@TypeD-1.2.0;dev",
     "Udrian@TypeODesktop-2.0.0;dev",
     "OpenTK-4.9.4;nuget",

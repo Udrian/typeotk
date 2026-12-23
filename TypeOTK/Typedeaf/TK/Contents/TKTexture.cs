@@ -22,16 +22,17 @@ namespace TypeOEngine.Typedeaf.TK
             /// <inheritdoc/>
             protected override void Load(string path)
             {
-                Handle = GL.GenTexture();
-                TKGLHelper.CheckGLError();
-                Use();
-
+                ImageResult image;
                 using (var stream = File.OpenRead(path))
-                {
-                    ImageResult image = ImageResult.FromStream(stream, StbImageSharp.ColorComponents.RedGreenBlueAlpha);
-                    Load(image);
-                }
+                    image = ImageResult.FromStream(stream, StbImageSharp.ColorComponents.RedGreenBlueAlpha);
 
+                OwningContext.InvokeOnMainThread(() =>
+                {
+                    Handle = GL.GenTexture();
+                    TKGLHelper.CheckGLError();
+                    Use();
+                    Load(image);
+                });
             }
 
             /// <inheritdoc/>
@@ -41,14 +42,15 @@ namespace TypeOEngine.Typedeaf.TK
                 if (size.X <= 0 || size.Y <= 0 || data.Length != expectedLength)
                     throw new ArgumentException("Pixel data must contain four bytes per texture pixel.", nameof(data));
 
-                Handle = GL.GenTexture();
-                Use();
-
                 Size = size;
                 PixelData = data;
-                UploadPixels();
-
-                TKGLHelper.CheckGLError($"Error creating Texture '{FilePath}'");
+                OwningContext.InvokeOnMainThread(() =>
+                {
+                    Handle = GL.GenTexture();
+                    Use();
+                    UploadPixels();
+                    TKGLHelper.CheckGLError($"Error creating Texture '{FilePath}'");
+                });
             }
 
             private void Load(ImageResult image)

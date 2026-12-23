@@ -201,4 +201,71 @@ public class TKTextureTest
             context.Exit();
         }).Start();
     }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Update_LoadsAndCreatesTexturesAndReloadsFontOnGraphicsThread(bool runSynchronously)
+    {
+        TKTexture loaded = null;
+        TKTexture created = null;
+        TKFont font = null;
+        var updates = 0;
+        var rendered = false;
+        var typeO = Utility.CreateTypeO(
+            context =>
+            {
+                Utility.CreateTKWindow(context.TypeO);
+                Utility.CreateTKCanvas(context);
+                Utility.SetTestContentBasePath(context.TypeO);
+            },
+            context =>
+            {
+                if (++updates == 1)
+                {
+                    loaded = context.Game.ContentLoader.LoadContent<TKTexture>(
+                        Path.Combine("Mock", "Resources", "texture.png"));
+                    created = context.Game.ContentLoader.CreateTexture<TKTexture>(new Vec2i(2, 2), QuadrantData());
+                    font = context.Game.ContentLoader.LoadContent<TKFont>(
+                        Path.Combine("Mock", "Resources", "Lato-Black.ttf"), 24);
+                    Assert.Equal(new Vec2i(256, 256), loaded.Size);
+                    Assert.Equal(Red, created.PixelAt(0, 0));
+                    Assert.True(font.MeasureString("Test").X > 0);
+                }
+                else
+                {
+                    Assert.True(rendered);
+                    font.FontSize = 30;
+                    Assert.Equal(30, font.FontSize);
+                    context.Game.ContentLoader.UnloadContent(font);
+                    context.Exit();
+                }
+            },
+            context =>
+            {
+                Assert.True(OpenTK.Graphics.OpenGL4.GL.IsTexture(Utility.GetProperty<int>(loaded, "Handle")));
+                Assert.True(OpenTK.Graphics.OpenGL4.GL.IsTexture(Utility.GetProperty<int>(created, "Handle")));
+                if (font.Initialized)
+                    font.Draw("Test", new Vec2(0, 0), Vec2.One, Color.White);
+                rendered = true;
+            });
+
+        typeO.Context.Game.RunSynchronously = runSynchronously;
+        typeO.Start();
+        if (!runSynchronously)
+        {
+            try
+            {
+                typeO.Context.ProcessGame();
+                typeO.Context.ProcessGame();
+            }
+            finally
+            {
+                typeO.Context.Cleanup();
+            }
+        }
+
+        Assert.Equal(2, updates);
+        Assert.True(rendered);
+    }
 }
