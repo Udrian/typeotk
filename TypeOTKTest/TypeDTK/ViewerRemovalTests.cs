@@ -22,6 +22,70 @@ namespace TypeDTKTest;
 
 public class ViewerRemovalTests
 {
+    [Fact]
+    public void ChildOfUnbuiltLogic_IsCreatedOnlyAfterItsParentIsAvailable()
+    {
+        _ = TypeDTKTestExtension.Initializer;
+        var constructor = typeof(Project).GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic).Single();
+        var dto = System.Text.Json.JsonSerializer.Deserialize("{\"ProjectName\":\"ViewerTest\",\"CSProjName\":\"ViewerTest\"}",
+            constructor.GetParameters()[1].ParameterType);
+        var project = (Project)constructor.Invoke(new[] { Path.GetTempPath(), dto });
+        var tkViewer = new TKViewer { Project = project };
+        tkViewer.Init();
+        var viewer = Utility.GetProperty<object>(tkViewer, "Viewer");
+        var editorGame = Utility.GetProperty<Game>(viewer, "Game");
+        var runtime = Utility.CreateTypeO(update: _ => { });
+        runtime.Context.Game.RunSynchronously = false;
+        runtime.Start();
+        var hooks = ViewModelBase.ResourceModel.Get<IHookModel>();
+        var creations = 0;
+        Action<ViewerObjectCreateHook> create = hook =>
+        {
+            if (hook.RuntimeType != typeof(TestChildComponent)) return;
+            var parent = Assert.IsType<TestLogic>(hook.Parent);
+            var child = new TestChildComponent { Parent = parent };
+            hook.Context.InitializeObject(child, parent, hook.Component.ID);
+            hook.Result = child;
+            creations++;
+        };
+        hooks.AddHook(create);
+        try
+        {
+            var scene = runtime.Context.Game.Scenes.SetScene<TestScene>();
+            typeof(Game).GetProperty(nameof(Game.Scenes)).SetValue(editorGame, runtime.Context.Game.Scenes);
+            Utility.SetProperty(viewer, "EditorTypeO", runtime);
+            var parent = MakeComponent(typeof(TestLogic), "");
+            parent.Namespace = "Unbuilt";
+            parent.ClassName = "NewLogic";
+            parent.BaseInheritedComponent = MakeComponent(typeof(Logic), "");
+            viewer.GetType().GetMethod("AddComponent").Invoke(viewer, new object[] { project, parent });
+            var child = MakeComponent(typeof(TestChildComponent), "child", parent);
+
+            hooks.Shoot(new ComponentAddedHook { Parent = parent, Child = child });
+            Drain(viewer);
+
+            Assert.Equal(0, creations);
+            Assert.DoesNotContain(runtime.Context.ListAllTypeOObjects(), obj => obj is TestChildComponent);
+
+            parent.Namespace = typeof(TestLogic).Namespace;
+            parent.ClassName = typeof(TestLogic).Name;
+            viewer.GetType().GetMethod("AddComponent").Invoke(viewer, new object[] { project, parent });
+            Drain(viewer);
+
+            var liveParent = runtime.Context.GetTypeOObjectByID<TestLogic>($"{scene.ID}/{parent.ID}");
+            var liveChild = runtime.Context.GetTypeOObjectByID<TestChildComponent>($"{scene.ID}/{parent.ID}/child");
+            Assert.Equal(1, creations);
+            Assert.Same(liveParent, liveChild.Parent);
+        }
+        finally
+        {
+            hooks.RemoveHook(create);
+            foreach (var removeHook in Utility.GetProperty<List<Action>>(viewer, "RemoveHooks"))
+                removeHook();
+            runtime.Context.Game.Exit();
+        }
+    }
+
     [Theory]
     [InlineData("scene")]
     [InlineData("entity")]

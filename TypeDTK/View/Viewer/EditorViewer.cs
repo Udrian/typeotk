@@ -323,6 +323,9 @@ namespace TypeDTK.View.Viewer
 
             var liveParent = parent == null ? Game.Scenes.CurrentScene
                 : EditorTypeO.Context.GetTypeOObjectByID<TypeOObject>(GetViewPath(parent.FullParentPath + parent.ID));
+            if (parent != null && liveParent == null)
+                return null;
+
             var custom = HookModel.Shoot(new ViewerObjectCreateHook
             {
                 Context = EditorTypeO.Context, Component = component, RuntimeType = typeInfo, Parent = liveParent
@@ -331,8 +334,7 @@ namespace TypeDTK.View.Viewer
 
             if (parent != null)
             {
-                var id = GetViewPath(parent.FullParentPath + parent.ID);
-                var parentObject = EditorTypeO.Context.GetTypeOObjectByID<TypeOObject>(id);
+                var parentObject = liveParent;
                 if (component.IsBasedOn(typeof(Logic)))
                 {
                     if (parentObject is Entity logicEntity)
