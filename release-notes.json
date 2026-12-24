@@ -1,6 +1,16 @@
 {
   "releases": [
     {
+      "version": "3.0.0",
+      "features": [],
+      "fixes": [
+        "Clean up the editor viewer context when the viewer is unloaded, even if an unload hook fails."
+      ],
+      "breakingChanges": [
+        "The editor module requires TypeD 2.0.0."
+      ]
+    },
+    {
       "version": "2.1.0",
       "features": [
         "Support animation timeline previews and module-defined objects in the editor viewer.",

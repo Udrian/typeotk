@@ -1,6 +1,6 @@
 {
   "name": "TypeOTK",
-  "version": "2.1.2",
+  "version": "3.0.0",
   "externals": [
     "Shaders/tshader.frag",
     "Shaders/tshader.vert",
@@ -11,7 +11,7 @@
   ],
   "dependencies": [
     "Udrian@TypeOCore-2.2.0",
-    "Udrian@TypeD-1.2.0;dev",
+    "Udrian@TypeD-2.0.0;dev",
     "Udrian@TypeODesktop-2.0.0;dev",
     "OpenTK-4.9.4;nuget",
     "StbImageSharp-2.30.16;nuget",

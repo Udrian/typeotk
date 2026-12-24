@@ -567,8 +567,16 @@ namespace TypeDTK.View.Viewer
             RemoveHooks.Clear();
             PendingHookOperations.Clear();
 
-            HookModel.Shoot(new ViewerUnloadedHook { Project = Project });
-            Game.Exit();
+            try
+            {
+                HookModel.Shoot(new ViewerUnloadedHook { Project = Project });
+            }
+            finally
+            {
+                EditorTypeO.Context.Exit();
+                if (EditorTypeO.Context.Game.Initialized)
+                    EditorTypeO.Context.Cleanup();
+            }
         }
 
         private void AddHook<T>(Action<T> action) where T : Hook, new()

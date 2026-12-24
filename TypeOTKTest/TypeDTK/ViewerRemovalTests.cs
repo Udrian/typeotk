@@ -5,6 +5,7 @@ using TypeD.Models.Data.Hooks;
 using TypeD.Models.Interfaces;
 using TypeD.ViewModel;
 using TypeDCore.Models.Data.Hooks;
+using TypeDCore.Models.Data.SettingContexts;
 using TypeDTK.View.Viewer;
 using TypeOEngine.Typedeaf.Core;
 using TypeOEngine.Typedeaf.Core.Attributes;
@@ -17,11 +18,152 @@ using TypeOEngine.Typedeaf.Core.Entities;
 using TypeOEngine.Typedeaf.Core.Entities.Drawables;
 using TypeOEngine.Typedeaf.Core.Entities.Interfaces;
 using TypeOTKTest.TypeTest;
+using GL = OpenTK.Graphics.OpenGL4.GL;
 
 namespace TypeDTKTest;
 
 public class ViewerRemovalTests
 {
+    [Fact]
+    public void Close_ReleasesViewerGraphicsAndModuleResources()
+    {
+        var host = Utility.CreateTypeO(update: _ => { });
+        host.Context.Game.RunSynchronously = false;
+        host.Start();
+        using var window = Utility.CreateTKWindow(host);
+        var (viewer, runtime) = CreateViewerWithRuntime(useEditorRuntime: true);
+        var editor = Utility.GetProperty<Game>(viewer, "Game");
+        Utility.SetProperty(editor, "ShaderBasePath", AppContext.BaseDirectory);
+        var settings = ViewModelBase.ResourceModel.Get<ISettingModel>();
+        settings.InitContext<ViewerSettingContext>(null);
+        var module = new ShutdownProbeModule();
+        runtime.LoadModule(module);
+
+        try
+        {
+            viewer.GetType().GetMethod("Start").Invoke(viewer, null);
+            var canvas = Assert.IsType<TypeOEngine.Typedeaf.TK.Engine.Graphics.TKCanvas>(editor.MainCanvas);
+            var shader = canvas.Shader.Handle;
+            var textureShader = canvas.TextureShader.Handle;
+            Assert.True(GL.IsProgram(shader));
+            Assert.True(GL.IsProgram(textureShader));
+            GL.UseProgram(0);
+
+            viewer.GetType().GetMethod("Close").Invoke(viewer, null);
+
+            Assert.False(GL.IsProgram(shader));
+            Assert.False(GL.IsProgram(textureShader));
+            Assert.Equal(1, module.CleanupCount);
+            Assert.False(editor.Initialized);
+        }
+        finally
+        {
+            if (editor.Initialized)
+            {
+                runtime.Context.Exit();
+                runtime.Context.Cleanup();
+            }
+            host.Context.Exit();
+            if (host.Context.Game.Initialized)
+                host.Context.Cleanup();
+            settings.RemoveContext<ViewerSettingContext>();
+        }
+    }
+
+    [Fact]
+    public void Close_StopsAndCleansUpTheRuntimeOnce()
+    {
+        var (viewer, runtime) = CreateViewerWithRuntime();
+        var module = new ShutdownProbeModule();
+        runtime.LoadModule(module);
+        runtime.Context.Game.RunSynchronously = false;
+        runtime.Start();
+
+        try
+        {
+            viewer.GetType().GetMethod("Close").Invoke(viewer, null);
+            viewer.GetType().GetMethod("Close").Invoke(viewer, null);
+
+            Assert.False(runtime.Context.Game.Initialized);
+            Assert.False(module.Initialized);
+            Assert.Equal(1, module.CleanupCount);
+        }
+        finally
+        {
+            runtime.Context.Exit();
+            if (runtime.Context.Game.Initialized)
+                runtime.Context.Cleanup();
+        }
+    }
+
+    [Fact]
+    public void Close_BeforeRuntimeStarts_DoesNotCleanUpUninitializedObjects()
+    {
+        var (viewer, runtime) = CreateViewerWithRuntime();
+        var module = new ShutdownProbeModule();
+        runtime.LoadModule(module);
+
+        viewer.GetType().GetMethod("Close").Invoke(viewer, null);
+        viewer.GetType().GetMethod("Close").Invoke(viewer, null);
+
+        Assert.False(runtime.Context.Game.Initialized);
+        Assert.Equal(0, module.CleanupCount);
+    }
+
+    [Fact]
+    public void Close_CleansUpRuntimeWhenUnloadHookThrows()
+    {
+        var (viewer, runtime) = CreateViewerWithRuntime();
+        var module = new ShutdownProbeModule();
+        runtime.LoadModule(module);
+        runtime.Context.Game.RunSynchronously = false;
+        runtime.Start();
+        var hooks = ViewModelBase.ResourceModel.Get<IHookModel>();
+        Action<ViewerUnloadedHook> fail = _ => throw new InvalidOperationException("Unload failed.");
+        hooks.AddHook(fail);
+
+        try
+        {
+            var error = Assert.Throws<TargetInvocationException>(() => viewer.GetType().GetMethod("Close").Invoke(viewer, null));
+            Assert.IsType<InvalidOperationException>(error.InnerException);
+            Assert.False(runtime.Context.Game.Initialized);
+            Assert.Equal(1, module.CleanupCount);
+        }
+        finally
+        {
+            hooks.RemoveHook(fail);
+            runtime.Context.Exit();
+            if (runtime.Context.Game.Initialized)
+                runtime.Context.Cleanup();
+        }
+    }
+
+    private static (object Viewer, TypeO Runtime) CreateViewerWithRuntime(bool useEditorRuntime = false)
+    {
+        _ = TypeDTKTestExtension.Initializer;
+        var constructor = typeof(Project).GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic).Single();
+        var dto = System.Text.Json.JsonSerializer.Deserialize("{\"ProjectName\":\"ViewerTest\",\"CSProjName\":\"ViewerTest\"}",
+            constructor.GetParameters()[1].ParameterType);
+        var project = (Project)constructor.Invoke(new[] { Path.GetTempPath(), dto });
+        var tkViewer = new TKViewer { Project = project };
+        tkViewer.Init();
+        var viewer = Utility.GetProperty<object>(tkViewer, "Viewer");
+        var runtime = useEditorRuntime
+            ? Utility.GetProperty<TypeO>(viewer, "EditorTypeO")
+            : Utility.CreateTypeO(update: _ => { });
+        if (!useEditorRuntime)
+            Utility.SetProperty(viewer, "EditorTypeO", runtime);
+        return (viewer, runtime);
+    }
+
+    public class ShutdownProbeModule : Module<ModuleOption>
+    {
+        public int CleanupCount { get; private set; }
+        protected override void Initialize() { }
+        protected override void Cleanup() => CleanupCount++;
+        protected override void LoadExtensions(TypeO typeO) { }
+    }
+
     [Fact]
     public void ChildOfUnbuiltLogic_IsCreatedOnlyAfterItsParentIsAvailable()
     {
