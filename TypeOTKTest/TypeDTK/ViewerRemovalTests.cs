@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Reflection;
+using Avalonia.Input;
 using TypeD.Models.Data;
 using TypeD.Models.Data.Hooks;
 using TypeD.Models.Interfaces;
@@ -17,6 +18,8 @@ using TypeOEngine.Typedeaf.Core.Engine.Events;
 using TypeOEngine.Typedeaf.Core.Entities;
 using TypeOEngine.Typedeaf.Core.Entities.Drawables;
 using TypeOEngine.Typedeaf.Core.Entities.Interfaces;
+using TypeOEngine.Typedeaf.Desktop.Engine.Hardwares;
+using TypeOEngine.Typedeaf.Desktop.Engine.Hardwares.Interfaces;
 using TypeOTKTest.TypeTest;
 using GL = OpenTK.Graphics.OpenGL4.GL;
 
@@ -24,6 +27,42 @@ namespace TypeDTKTest;
 
 public class ViewerRemovalTests
 {
+    [Fact]
+    public void EmbeddedKeyboard_MapsPhysicalKeysAndReportsPressAndReleaseAcrossFrames()
+    {
+        var (viewer, runtime) = CreateViewerWithRuntime(useEditorRuntime: true);
+        try
+        {
+            var desktop = Assert.Single(runtime.Context.Modules, module => module.GetType().Name == "ViewerDesktopModule");
+            desktop.GetType().GetMethod("LoadExtensions", BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(desktop, new object[] { runtime });
+            var keyboard = (IKeyboardHardware)runtime.Context.Hardwares[typeof(IKeyboardHardware)];
+            var translate = keyboard.GetType().GetMethod("Translate");
+            Assert.Equal(KeyboardKey.Up, translate.Invoke(null, new object[] { PhysicalKey.ArrowUp }));
+            Assert.Equal(KeyboardKey.Z, translate.Invoke(null, new object[] { PhysicalKey.Z }));
+            Assert.Equal(KeyboardKey.KeyPadAdd, translate.Invoke(null, new object[] { PhysicalKey.NumPadAdd }));
+            Assert.Equal(KeyboardKey.Unknown, translate.Invoke(null, new object[] { PhysicalKey.MediaPlayPause }));
+
+            var update = keyboard.GetType().GetMethod("SetState");
+            void Draw(params KeyboardKey[] keys) => update.Invoke(keyboard, new object[] { keys });
+
+            Draw(KeyboardKey.Up);
+            Assert.True(keyboard.CurrentKeyDownEvent(KeyboardKey.Up));
+            Assert.True(keyboard.OldKeyUpEvent(KeyboardKey.Up));
+            Draw(KeyboardKey.Up);
+            Assert.True(keyboard.OldKeyDownEvent(KeyboardKey.Up));
+            Draw();
+            Assert.True(keyboard.CurrentKeyUpEvent(KeyboardKey.Up));
+            Assert.True(keyboard.OldKeyDownEvent(KeyboardKey.Up));
+            Draw();
+            Assert.True(keyboard.OldKeyUpEvent(KeyboardKey.Up));
+        }
+        finally
+        {
+            viewer.GetType().GetMethod("Close").Invoke(viewer, null);
+        }
+    }
+
     [Fact]
     public void Close_ReleasesViewerGraphicsAndModuleResources()
     {

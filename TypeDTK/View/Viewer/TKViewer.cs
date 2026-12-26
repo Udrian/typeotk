@@ -19,6 +19,7 @@ using TypeDCore.Models.Interfaces;
 using TypeD.Helpers;
 using TypeOEngine.Typedeaf.Core.Common;
 using TypeOEngine.Typedeaf.Desktop;
+using TypeOEngine.Typedeaf.Desktop.Engine.Hardwares;
 using TypeOEngine.Typedeaf.Desktop.Engine.Hardwares.Interfaces;
 using TypeOEngine.Typedeaf.TK;
 using GL4 = OpenTK.Graphics.OpenGL4.GL;
@@ -29,7 +30,7 @@ namespace TypeDTK.View.Viewer;
 /// <summary>
 /// 
 /// </summary>
-public partial class TKViewer : BaseTkOpenGlControl, IViewer
+public partial class TKViewer : BaseTkOpenGlControl, IComponentPlayViewer
 {
     private readonly ConcurrentQueue<Action> PendingOperations = new();
     private bool GameInitialized { get; set; }
@@ -62,6 +63,9 @@ public partial class TKViewer : BaseTkOpenGlControl, IViewer
     private const double KeyZoomStep = 1.25;
     private readonly HashSet<Key> HeldKeys = new();
     private readonly HashSet<Key> NudgeKeys = new();
+    private readonly HashSet<KeyboardKey> GameplayKeys = new();
+    private bool ComponentPlayActive;
+    private IPointer CapturedPointer;
     private readonly Stopwatch FrameTimer = new();
     private GlfwMouseButton? PanButton;
     private Point PanLastPosition;
@@ -88,13 +92,41 @@ public partial class TKViewer : BaseTkOpenGlControl, IViewer
         ClipToBounds = true;
     }
 
+    /// <inheritdoc/>
+    public void SetComponentPlay(bool active)
+    {
+        ComponentPlayActive = active;
+        ContextMenuRequestVersion++;
+        OpenContextMenu?.Close();
+        ResetPlayInput();
+        HeldKeys.Clear();
+        NudgeKeys.Clear();
+        SuppressedMouseButtons.Clear();
+        if (EditorToolModel != null)
+            EditorToolModel.UniformResizeModifierDown = false;
+    }
+
+    private void ResetPlayInput()
+    {
+        GameplayKeys.Clear();
+        MouseButtonsDown.Clear();
+        PreviousMouseButtonsDown.Clear();
+        PreviousMousePosition = MousePosition;
+        PreviousMouseScroll = MouseScroll;
+        MiddlePanPending = false;
+        PanButton = null;
+        if (CapturedPointer?.Captured == this)
+            CapturedPointer.Capture(null);
+        CapturedPointer = null;
+    }
+
     /// <summary>Creates the underlying viewer with the desktop and TK modules and hooks size changes.</summary>
     public void Init()
     {
         var modules = new ViewerModulesHook();
         modules.Modules.AddRange(new List<Tuple<TypeOEngine.Typedeaf.Core.Engine.Module, TypeOEngine.Typedeaf.Core.Engine.ModuleOption>>()
             {
-                new Tuple<TypeOEngine.Typedeaf.Core.Engine.Module, TypeOEngine.Typedeaf.Core.Engine.ModuleOption>(new DesktopModule(), new DesktopModuleOption() {}),
+                new Tuple<TypeOEngine.Typedeaf.Core.Engine.Module, TypeOEngine.Typedeaf.Core.Engine.ModuleOption>(new ViewerDesktopModule(), new DesktopModuleOption() {}),
                 new Tuple<TypeOEngine.Typedeaf.Core.Engine.Module, TypeOEngine.Typedeaf.Core.Engine.ModuleOption>(new TKModule(), new TKModuleOption() {})
             });
         HookModel?.Shoot(modules);
@@ -165,7 +197,10 @@ public partial class TKViewer : BaseTkOpenGlControl, IViewer
     /// <inheritdoc/>
     protected override void OpenTkRender()
     {
-        UpdateKeyboardNavigation();
+        if (!ComponentPlayActive)
+            UpdateKeyboardNavigation();
+        else
+            FrameTimer.Restart();
 
         // The game sees the pointer in world coordinates, so editor tools keep working when the camera moves or zooms
         MouseState = new MouseStateSnapshot(
@@ -190,7 +225,7 @@ public partial class TKViewer : BaseTkOpenGlControl, IViewer
             }
 
             if (Viewer != null)
-                Viewer.UpdateAndDraw(MouseState);
+                Viewer.UpdateAndDraw(MouseState, GameplayKeys);
         });
     }
 
@@ -219,6 +254,12 @@ public partial class TKViewer : BaseTkOpenGlControl, IViewer
     protected override void OnPointerMoved(PointerEventArgs e)
     {
         base.OnPointerMoved(e);
+        if (ComponentPlayActive)
+        {
+            UpdateMouseState(e);
+            e.Handled = true;
+            return;
+        }
         if (MiddlePanPending && PanButton == null)
         {
             var current = e.GetPosition(this);
@@ -288,6 +329,15 @@ public partial class TKViewer : BaseTkOpenGlControl, IViewer
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
         base.OnPointerPressed(e);
+        if (ComponentPlayActive)
+        {
+            Focus();
+            CapturedPointer = e.Pointer;
+            e.Pointer.Capture(this);
+            UpdateMouseState(e);
+            e.Handled = true;
+            return;
+        }
         var requestVersion = ++ContextMenuRequestVersion;
         var properties = e.GetCurrentPoint(this).Properties;
         if (OpenContextMenu?.IsOpen == true)
@@ -312,6 +362,7 @@ public partial class TKViewer : BaseTkOpenGlControl, IViewer
             {
                 MiddlePanPending = true;
                 PanLastPosition = e.GetPosition(this);
+                CapturedPointer = e.Pointer;
                 e.Pointer.Capture(this);
             }
             else if (properties.IsLeftButtonPressed && HeldKeys.Contains(Key.Space))
@@ -329,6 +380,14 @@ public partial class TKViewer : BaseTkOpenGlControl, IViewer
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
     {
         base.OnPointerReleased(e);
+        if (ComponentPlayActive)
+        {
+            UpdateMouseState(e);
+            if (MouseButtonsDown.Count == 0 && e.Pointer.Captured == this)
+                e.Pointer.Capture(null);
+            e.Handled = true;
+            return;
+        }
         if (MiddlePanPending && !e.GetCurrentPoint(this).Properties.IsMiddleButtonPressed)
         {
             MiddlePanPending = false;
@@ -344,6 +403,9 @@ public partial class TKViewer : BaseTkOpenGlControl, IViewer
     protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
     {
         base.OnPointerCaptureLost(e);
+        CapturedPointer = null;
+        if (ComponentPlayActive)
+            MouseButtonsDown.Clear();
         MiddlePanPending = false;
         PanButton = null;
     }
@@ -355,18 +417,29 @@ public partial class TKViewer : BaseTkOpenGlControl, IViewer
         UpdateMouseState(e);
         MouseScroll += new Vector2((float)e.Delta.X, (float)e.Delta.Y);
 
+        e.Handled = true;
+        if (ComponentPlayActive)
+            return;
+
         var position = e.GetPosition(this);
         if (e.Delta.Y != 0)
             Camera.ZoomAt(position.X, position.Y, Math.Pow(WheelZoomStep, e.Delta.Y));
         if (e.Delta.X != 0)
             Camera.Pan(e.Delta.X * 50, 0);
-        e.Handled = true;
     }
 
     /// <inheritdoc/>
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
+        if (ComponentPlayActive)
+        {
+            var key = ViewerKeyboardHardware.Translate(e.PhysicalKey);
+            if (key != KeyboardKey.Unknown)
+                GameplayKeys.Add(key);
+            e.Handled = true;
+            return;
+        }
         if (e.Key is Key.LeftShift or Key.RightShift)
             HeldKeys.Add(e.Key);
         if (EditorToolModel != null)
@@ -410,6 +483,12 @@ public partial class TKViewer : BaseTkOpenGlControl, IViewer
     protected override void OnKeyUp(KeyEventArgs e)
     {
         base.OnKeyUp(e);
+        if (ComponentPlayActive)
+        {
+            GameplayKeys.Remove(ViewerKeyboardHardware.Translate(e.PhysicalKey));
+            e.Handled = true;
+            return;
+        }
         if (HeldKeys.Remove(e.Key))
             e.Handled = true;
         if (NudgeKeys.Remove(e.Key))
@@ -424,6 +503,8 @@ public partial class TKViewer : BaseTkOpenGlControl, IViewer
     protected override void OnLostFocus(FocusChangedEventArgs e)
     {
         base.OnLostFocus(e);
+        if (ComponentPlayActive)
+            ResetPlayInput();
         HeldKeys.Clear();
         NudgeKeys.Clear();
         if (EditorToolModel != null)
@@ -596,6 +677,7 @@ public partial class TKViewer : BaseTkOpenGlControl, IViewer
     {
         PanButton = button;
         PanLastPosition = e.GetPosition(this);
+        CapturedPointer = e.Pointer;
         e.Pointer.Capture(this);
         e.Handled = true;
     }

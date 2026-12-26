@@ -19,6 +19,7 @@ using TypeOEngine.Typedeaf.Core.Entities;
 using TypeOEngine.Typedeaf.Core.Entities.Drawables;
 using TypeOEngine.Typedeaf.Core.Entities.Interfaces;
 using TypeOEngine.Typedeaf.Desktop.Engine.Hardwares.Interfaces;
+using TypeOEngine.Typedeaf.Desktop.Engine.Hardwares;
 using TypeOEngine.Typedeaf.TK.Engine.Graphics;
 using EngineContent = TypeOEngine.Typedeaf.Core.Engine.Contents.Content;
 using Module = TypeOEngine.Typedeaf.Core.Engine.Module;
@@ -509,13 +510,13 @@ namespace TypeDTK.View.Viewer
                 Game.EditorCamera = camera;
         }
 
-        public void UpdateAndDraw(MouseStateSnapshot mouseState)
+        public void UpdateAndDraw(MouseStateSnapshot mouseState, IEnumerable<KeyboardKey> keys)
         {
-            IMouseHardware mouseHardware = EditorTypeO.Context.Hardwares[typeof(IMouseHardware)] as IMouseHardware;
-            mouseHardware?.SetState(mouseState);
-
             if (EditorTypeO.Context.Game.Initialized)
             {
+                var hardwares = EditorTypeO.Context.Hardwares;
+                (hardwares[typeof(IMouseHardware)] as IMouseHardware)?.SetState(mouseState);
+                (hardwares[typeof(IKeyboardHardware)] as ViewerKeyboardHardware)?.SetState(keys);
                 while (PendingHookOperations.TryDequeue(out var operation))
                 {
                     operation();
