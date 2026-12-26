@@ -125,6 +125,18 @@ namespace TypeOEngine.Typedeaf.TK
             public void DrawTransformed(string text, Vec2 scale, Color color, Flipped flipped, Matrix4 modelMatrix, Vec2 worldTranslation, double worldScale, float viewportHeight, Rectangle? clipRect = null)
             {
                 Renderer.Begin(modelMatrix, worldTranslation, worldScale, viewportHeight, flipped, clipRect);
+                DrawTransformedText(text, scale, color);
+            }
+
+            /// <summary>Draws transformed text in the canvas's logical viewport coordinates.</summary>
+            public void DrawTransformed(string text, Vec2 scale, Color color, Flipped flipped, Matrix4 modelMatrix, Vec2 worldTranslation, double worldScale, float viewportWidth, float viewportHeight, Rectangle? clipRect = null)
+            {
+                Renderer.Begin(modelMatrix, worldTranslation, worldScale, viewportWidth, viewportHeight, flipped, clipRect);
+                DrawTransformedText(text, scale, color);
+            }
+
+            private void DrawTransformedText(string text, Vec2 scale, Color color)
+            {
                 SpriteFont.DrawText(Renderer, text, System.Numerics.Vector2.Zero, new FSColor(color.R, color.G, color.B, color.A), scale: new Vector2((float)scale.X, (float)scale.Y));
                 Renderer.End();
 

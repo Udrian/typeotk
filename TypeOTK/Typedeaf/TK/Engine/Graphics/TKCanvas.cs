@@ -52,6 +52,10 @@ namespace TypeOEngine.Typedeaf.TK
             /// </summary>
             public TKGameWindow TKGame { get; set; }
 
+            /// <summary>Gets or sets whether the canvas tracks its native window's client and framebuffer sizes.</summary>
+            /// <remarks>Enable only for a canvas that fills the entire window. Explicit viewports are not resized.</remarks>
+            public bool FollowWindowSize { get; set; }
+
             /// <summary>Gets the shader used for untextured primitives.</summary>
             public Shader Shader { get; private set; }
             /// <summary>Gets the shader used for textured drawing.</summary>
@@ -457,6 +461,21 @@ namespace TypeOEngine.Typedeaf.TK
                     return;
 
                 CanvasDrawCommandQueue.FlushPendingBatch();
+                if (FollowWindowSize && TKGame != null)
+                {
+                    var clientSize = TKGame.ClientSize;
+                    var framebufferSize = TKGame.FramebufferSize;
+                    if (clientSize.X > 0 && clientSize.Y > 0 && framebufferSize.X > 0 && framebufferSize.Y > 0)
+                    {
+                        var size = new Vec2(clientSize.X, clientSize.Y);
+                        if (Viewport.Pos != Vec2.Zero || Viewport.Size != size)
+                        {
+                            Viewport = new Rectangle(Vec2.Zero, size);
+                            UpdateProjection();
+                        }
+                        GL.Viewport(0, 0, framebufferSize.X, framebufferSize.Y);
+                    }
+                }
                 ViewMatrix = Matrix4.CreateTranslation(-(float)WorldTranslation.X, -(float)WorldTranslation.Y, -(float)WorldTranslation.Z);
                 if (WorldScale != 1)
                     ViewMatrix *= Matrix4.CreateScale((float)WorldScale, (float)WorldScale, 1);

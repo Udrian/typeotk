@@ -4,6 +4,9 @@ using TypeOEngine.Typedeaf.Core.Common;
 using TypeOEngine.Typedeaf.Core.Engine.Contents.ContentExtensions;
 using TypeOEngine.Typedeaf.TK.Contents;
 using TypeOEngine.Typedeaf.TK.Engine.Graphics;
+using TypeOEngine.Typedeaf.Desktop;
+using TypeOEngine.Typedeaf.Desktop.Engine.Services;
+using OpenTK.Windowing.Desktop;
 using TypeOTK.Typedeaf.TK.Engine.Graphics;
 using TypeOTKTest.TypeTest;
 using Color = TypeOEngine.Typedeaf.Core.Common.Color;
@@ -13,6 +16,47 @@ namespace TypeOTKTest.TypeOTK;
 
 public class GraphicsTest
 {
+    [Fact]
+    public void DesktopWindow_ClientAreaAndCanvasFollowResize()
+    {
+        GLFWProvider.CheckForMainThread = false;
+        var typeO = Utility.CreateTypeO(context =>
+        {
+            var windows = context.GetService<WindowService>();
+            context.Game.MainWindow = windows.CreateWindow("Canvas size test", Vec2i.Zero, new Vec2i(640, 320));
+        }, draw: context =>
+        {
+            var window = context.Game.MainWindow;
+            var canvas = Assert.IsType<TKCanvas>(window.Canvas);
+            var native = canvas.TKGame;
+            Assert.Equal(new Vec2i(640, 320), window.Size);
+            Assert.Equal(new Vec2(640, 320), canvas.Viewport.Size);
+            Assert.True(canvas.FollowWindowSize);
+
+            window.Size = new Vec2i(400, 240);
+            canvas.PreDraw();
+            Assert.Equal(new Vec2i(400, 240), window.Size);
+            Assert.Equal(new Vec2(400, 240), canvas.Viewport.Size);
+            Assert.Equal(Matrix4.CreateOrthographicOffCenter(-1, 399, 240, -1, -1f, 100f), canvas.ProjectionMatrix);
+            var viewport = new int[4];
+            GL.GetInteger(GetPName.Viewport, viewport);
+            Assert.Equal(native.FramebufferSize.X, viewport[2]);
+            Assert.Equal(native.FramebufferSize.Y, viewport[3]);
+
+            var custom = Assert.IsType<TKCanvas>(context.GetService<WindowService>().CreateCanvas(window, new Rectangle(10, 20, 200, 100)));
+            Assert.False(custom.FollowWindowSize);
+            window.Size = new Vec2i(450, 250);
+            custom.PreDraw();
+            Assert.Equal(new Vec2(10, 20), custom.Viewport.Pos);
+            Assert.Equal(new Vec2(200, 100), custom.Viewport.Size);
+            Assert.Equal(Matrix4.CreateOrthographicOffCenter(-1, 199, 100, -1, -1f, 100f), custom.ProjectionMatrix);
+            context.CleanupObject(custom);
+            context.Exit();
+        });
+        typeO.LoadModule<DesktopModule>();
+        typeO.Start();
+    }
+
     [Fact]
     public void Shader_LoadsProgramAndSources()
     {

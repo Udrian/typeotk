@@ -112,6 +112,13 @@ void main(void)
                 clipRectangle = clipRect;
             }
 
+            public void Begin(Matrix4 modelMatrix, Vec2 translation, double scale, float width, float height, Flipped flipped, Rectangle? clipRect)
+            {
+                Begin(modelMatrix, translation, scale, height, flipped, clipRect);
+                var projection = Matrix4.CreateOrthographicOffCenter(0, width, 0, height, -1, 1);
+                GL.UniformMatrix4(projectionLocation, false, ref projection);
+            }
+
             public void Begin(float x, float y, Flipped flipped, double rotation, float originX, float originY, Rectangle? clipRect)
             {
                 Begin(x, y, flipped);

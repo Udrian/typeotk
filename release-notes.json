@@ -1,6 +1,18 @@
 {
   "releases": [
     {
+      "version": "3.1.0",
+      "features": [
+        "Allow full-window canvases to follow client and framebuffer size changes."
+      ],
+      "fixes": [
+        "Support logical viewport dimensions for transformed text so it aligns correctly on scaled displays."
+      ],
+      "breakingChanges": [
+        "The editor module requires TypeODesktop 3.0.0."
+      ]
+    },
+    {
       "version": "3.0.0",
       "features": [],
       "fixes": [
